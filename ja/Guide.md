@@ -1,4 +1,4 @@
-﻿# UnrealRuster ガイド
+﻿# Molt ガイド
 
 版: 0.2.0(UE 5.9、Win64、Wasmtime 51.0.0、wabt 1.0.38)
 
@@ -29,14 +29,14 @@ UE のゲームプレイのクラスを Rust で書き、WebAssembly(wasm)にし
 | カードなどをドラッグ&ドロップで動かす | 確認済み(Shipping を含む) |
 | 親にできる 10 個のクラスを、それぞれ親にして書く | 確認済み(見本の Class Gallery) |
 | Rust のクラスを親にして BP を作る | 確認済み(同上) |
-| 既存の BP を親にして Rust のクラスを作る | 確認済み(同上)。BP が RST_Actor か RST_Pawn を継いでいること |
+| 既存の BP を親にして Rust のクラスを作る | 確認済み(同上)。BP が MLT_Actor か MLT_Pawn を継いでいること |
 
 作っていない物は [未対応](#未対応) にまとめてある
 
 ### 主な制約
 
 - プラグインが読む wasm は 1 つ。クラスは全部その中
-- 親にできる UE のクラスは 10 個(Object・Actor・ActorComponent・Pawn・Character・PlayerController・GameModeBase・HUD・UserWidget・SaveGame)と、RST_Actor・RST_Pawn を継いだ BP
+- 親にできる UE のクラスは 10 個(Object・Actor・ActorComponent・Pawn・Character・PlayerController・GameModeBase・HUD・UserWidget・SaveGame)と、MLT_Actor・MLT_Pawn を継いだ BP
 - 状態を置けるのは props だけ。Rust の型はフィールドを持てない。`static` は差し替えのたびに最初からになる
 - Rust はゲームスレッドからだけ呼ばれる。1 回の呼び出しが 5 秒(既定)を超えると止められる(Rust から呼んだ UE の処理の時間も数える)
 - レプリケーション・RPC は無い
@@ -48,39 +48,39 @@ UE のゲームプレイのクラスを Rust で書き、WebAssembly(wasm)にし
 
 ![全体構成](figures/architecture.svg)
 
-矢印は「使う側 → 使われる側」。太い 2 本が UE と Rust の境界。パッケージ版に入るのは RusterVM・RusterCore で、wasm は C にして RusterVM に組み込む(wasmtime.dll は入らない)。RusterEd(保存の見張り、差し替え、道具)と RusterBP(BP のメニューに Rust の fns を出すノード)はエディタだけ
+矢印は「使う側 → 使われる側」。太い 2 本が UE と Rust の境界。パッケージ版に入るのは MoltVM・MoltCore で、wasm は C にして MoltVM に組み込む(wasmtime.dll は入らない)。MoltEd(保存の見張り、差し替え、道具)と MoltBP(BP のメニューに Rust の fns を出すノード)はエディタだけ
 
 ## 2. まず動かす
 
 ### 導入
 
-1. プラグインを `<プロジェクト>/Plugins/UnrealRuster` に置く(既定で有効になる)
+1. プラグインを `<プロジェクト>/Plugins/Molt` に置く(既定で有効になる)
 2. プロジェクトをビルドする(エディタ用)。新しく始めるなら、プロジェクトを作るときに C++ を選ぶ(Games → Blank、Project Defaults を C++)。BP だけのプロジェクトは、先に C++ のクラスを 1 つ足す
-3. エディタを開く。プロジェクト直下に `Ruster` フォルダーができ、cargo が 1 回走って `Ruster/game.wasm` ができる。初回の cargo は 1〜2 分かかる(UE の関数の包み `ue.rs` が大きいため。2 回目からは 1 秒ほど)
+3. エディタを開く。プロジェクト直下に `Molt` フォルダーができ、cargo が 1 回走って `Molt/game.wasm` ができる。初回の cargo は 1〜2 分かかる(UE の関数の包み `ue.rs` が大きいため。2 回目からは 1 秒ほど)
 
-プラグインを別のフォルダーに置き、`.uproject` の `AdditionalPluginDirectories` にそのフォルダーそのもの(`.../UnrealRuster`)を書く形でも、エディタは動く(別のプロジェクトがビルドした DLL を読んで動く)。ただし UE のビルドは、書いた場所の子のフォルダーからプラグインを探すので、この形ではプラグインを見つけない。パッケージは失敗せずに終わるのに、ゲームの EXE にプラグインが入らない(Shipping で確かめた)。配るゲームは 1 の置き方にする
+プラグインを別のフォルダーに置き、`.uproject` の `AdditionalPluginDirectories` にそのフォルダーそのもの(`.../Molt`)を書く形でも、エディタは動く(別のプロジェクトがビルドした DLL を読んで動く)。ただし UE のビルドは、書いた場所の子のフォルダーからプラグインを探すので、この形ではプラグインを見つけない。パッケージは失敗せずに終わるのに、ゲームの EXE にプラグインが入らない(Shipping で確かめた)。配るゲームは 1 の置き方にする
 
-出力ログに `LogRuster: loaded at startup` が出れば読めている。新しいプロジェクトの初回は、cargo が終わるまでの間に Warning `there is no shared wasm yet` が先に出る(正常な流れ)。出ないときは [導入で止まる](#導入で止まる)
+出力ログに `LogMolt: loaded at startup` が出れば読めている。新しいプロジェクトの初回は、cargo が終わるまでの間に Warning `there is no shared wasm yet` が先に出る(正常な流れ)。出ないときは [導入で止まる](#導入で止まる)
 
-`Ruster` フォルダーが、このプロジェクトの Rust の全部。プラグインの中は書き換わらない
+`Molt` フォルダーが、このプロジェクトの Rust の全部。プラグインの中は書き換わらない
 
 | 中身 | 何か | 版管理 |
 |---|---|---|
 | `Cargo.toml` | ワークスペースの定義。最初に 1 回だけ写され、その後は自分の物。クレートを足してよい(プラグインを上げても上書きされない) | 入れる |
 | `game` | 自分のゲームのクレート。クラスはここに書く。これが wasm になる | 入れる |
-| `sample`・`ruster` | 見本のクレートと、Rust 側の入口(UE の関数の包み `ue.rs` を含む) | 入れる。プラグインを上げると上書きされるので、書き換えない |
+| `sample`・`molt` | 見本のクレートと、Rust 側の入口(UE の関数の包み `ue.rs` を含む) | 入れる。プラグインを上げると上書きされるので、書き換えない |
 | `game.wasm`・`game.shape` | 全員で使う wasm と、形の控え([形の控え](#形の控え)) | 入れる |
 | `game.release.wasm` | 出荷用の wasm(最適化あり。[パッケージの手順](#パッケージの手順)) | 入れる |
 | `target` | cargo の出力 | 入れない |
 
-見本は `Ruster/sample/src` にあり、`game` に取り込まれて同じ wasm に入る。レベルと WBP はプラグインの Content にある(コンテンツブラウザの設定で「プラグインコンテンツを表示」を入れると見える)
+見本は `Molt/sample/src` にあり、`game` に取り込まれて同じ wasm に入る。レベルと WBP はプラグインの Content にある(コンテンツブラウザの設定で「プラグインコンテンツを表示」を入れると見える)
 
 | 見本 | ソース | GameMode | レベル | WBP |
 |---|---|---|---|---|
 | Conveyor(いちばん小さいクラス) | `lib.rs` | | | |
-| Shape Rush(ゲーム 1 本ぶん) | `arena.rs` | `ArenaMode` | `/UnrealRuster/ShapeRush/L_ShapeRush` | `/UnrealRuster/ShapeRush/WBP_ScoreBoard` |
-| UI Playground(UMG のイベント) | `playground.rs` | `PlaygroundMode` | `/UnrealRuster/UIPlayground/L_UIPlayground` | `/UnrealRuster/UIPlayground/WBP_Playground` |
-| Class Gallery(親にできるクラスを 1 つずつ) | `gallery.rs`・`blueprint_parent.rs` | `BP_GalleryMode`(`GalleryMode` を親にした BP) | `/UnrealRuster/ClassGallery/L_ClassGallery` | |
+| Shape Rush(ゲーム 1 本ぶん) | `arena.rs` | `ArenaMode` | `/Molt/ShapeRush/L_ShapeRush` | `/Molt/ShapeRush/WBP_ScoreBoard` |
+| UI Playground(UMG のイベント) | `playground.rs` | `PlaygroundMode` | `/Molt/UIPlayground/L_UIPlayground` | `/Molt/UIPlayground/WBP_Playground` |
+| Class Gallery(親にできるクラスを 1 つずつ) | `gallery.rs`・`blueprint_parent.rs` | `BP_GalleryMode`(`GalleryMode` を親にした BP) | `/Molt/ClassGallery/L_ClassGallery` | |
 
 - Shape Rush と UI Playground は、レベルに何も置かなくても動く。切り替えは GameMode だけ。Class Gallery は同梱のレベルで動かす(GameMode が BP で、プレイヤーのコントローラー・ポーン・HUD を BP の既定値で選んでいる)
 - 見本が動くのは、`game` が見本を取り込んでいる間(`game/src/lib.rs` の `sample::with_classes!`)。外した後は、クラスの殻だけが残って動かない(アセットは壊れない)
@@ -92,7 +92,7 @@ UE のゲームプレイのクラスを Rust で書き、WebAssembly(wasm)にし
 見下ろしのアリーナで、球を動かして円錐を集め、追ってくる立方体を避ける
 
 ```txt
-UnrealEditor.exe <.uproject> /Engine/Maps/Entry?game=/Script/RusterGame.ArenaMode -game -windowed -ResX=1280 -ResY=720
+UnrealEditor.exe <.uproject> /Engine/Maps/Entry?game=/Script/MoltGame.ArenaMode -game -windowed -ResX=1280 -ResY=720
 ```
 
 GameMode を `ArenaMode` にしたレベル(同梱の `L_ShapeRush`)を開くか、プロジェクトの既定の GameMode を `ArenaMode` にしても動く
@@ -113,12 +113,12 @@ WASD か矢印で動き、つかまった後は R でやり直す。キー入力
 - R を押すと得点が 0 に戻る。ログに `restarted`
 - 左上の水色の行は、同じレベルに置いた Conveyor のデバッグ表示
 
-起動の引数に `-RstDemo` を付けると、自分で動いて 2 回終わったら閉じる。通るとログに `demo: finished, quitting` が出て、各回の得点を名前に入れたセーブファイル(`ShapeRushDemo_round1_score...`)が残る。ログの出ない Shipping は、このファイルで見る
+起動の引数に `-MltDemo` を付けると、自分で動いて 2 回終わったら閉じる。通るとログに `demo: finished, quitting` が出て、各回の得点を名前に入れたセーブファイル(`ShapeRushDemo_round1_score...`)が残る。ログの出ない Shipping は、このファイルで見る
 
 ### UI Playground
 
 ```txt
-UnrealEditor.exe <.uproject> /Engine/Maps/Entry?game=/Script/RusterGame.PlaygroundMode -game -windowed -ResX=1280 -ResY=720 -log
+UnrealEditor.exe <.uproject> /Engine/Maps/Entry?game=/Script/MoltGame.PlaygroundMode -game -windowed -ResX=1280 -ResY=720 -log
 ```
 
 `-log` でログの窓が出る。画面の部品の名前は [画面と部品](#画面と部品) の図
@@ -138,14 +138,14 @@ UnrealEditor.exe <.uproject> /Engine/Maps/Entry?game=/Script/RusterGame.Playgrou
 
 - 1 回の操作で出る行は 1 行(スライダーは、動かしている間じゅう出る)。8 と 9 の後も、数えた値とカードの場所は残る
 - スライダーは、棒の上を 1 回クリックしただけでは値が変わらなかった。つまみを運ぶ
-- 画面が空で、ログに `UI Playground needs /UnrealRuster/UIPlayground/WBP_Playground...` の Error が出るときは WBP が無い。プラグインの `Content/UIPlayground` を、配布された物から入れ直す
+- 画面が空で、ログに `UI Playground needs /Molt/UIPlayground/WBP_Playground...` の Error が出るときは WBP が無い。プラグインの `Content/UIPlayground` を、配布された物から入れ直す
 
 ### Class Gallery
 
 親にできるクラスを 1 つずつ並べて、動いていることを見る
 
 ```txt
-UnrealEditor.exe <.uproject> /UnrealRuster/ClassGallery/L_ClassGallery -game -windowed -ResX=1280 -ResY=720 -log
+UnrealEditor.exe <.uproject> /Molt/ClassGallery/L_ClassGallery -game -windowed -ResX=1280 -ResY=720 -log
 ```
 
 台が横に 11 個並ぶ。台 1 つが 1 項目で、その項目のクラスが動くと台が緑になる(灰 = まだ、赤 = 6 秒たっても動かなかった)。台の上の形は、その項目のクラスが自分で動かしている
@@ -162,10 +162,10 @@ UnrealEditor.exe <.uproject> /UnrealRuster/ClassGallery/L_ClassGallery -game -wi
 
 ### 最初のクラス
 
-1. `Ruster/game/src/lib.rs` を開き、下を書き加える
+1. `Molt/game/src/lib.rs` を開き、下を書き加える
 
 ```rust
-use ruster::{load, uclass, Actor, Object, Rot, StaticMeshComponent};
+use molt::{load, uclass, Actor, Object, Rot, StaticMeshComponent};
 
 uclass! {
     pub Spinner : Actor;
@@ -195,15 +195,15 @@ impl Spinner {
 }
 ```
 
-2. 同じファイルの最後にある `sample::with_classes!();` のかっこの中に `Spinner` を書いて保存する(`sample::with_classes!(Spinner);`)。右下に `Ruster: reloaded in ... ms` が出る。ビルドが落ちたときは `build failed, the previous code keeps running` が出て、出力ログの `cargo:` の行に場所が出る
+2. 同じファイルの最後にある `sample::with_classes!();` のかっこの中に `Spinner` を書いて保存する(`sample::with_classes!(Spinner);`)。右下に `Molt: reloaded in ... ms` が出る。ビルドが落ちたときは `build failed, the previous code keeps running` が出て、出力ログの `cargo:` の行に場所が出る
 3. `Spinner` をレベルに置いて PIE を始める。立方体が回る
 4. PIE のまま `rot.yaw += ...` の式か `speed` の初期値を書き換えて保存する。止めずに動きが変わる
 
 ## 3. UI を作る
 
-UI の見た目は WBP で組み、Rust は部品を名前で引いて中身を入れる。UnrealRuster が決めているのは「親クラス」と「部品の名前と型」の 2 つだけ。位置・大きさ・色・字・フォント・絵・飾りの部品は WBP で自由に直せる。押したら何が起きるか、数え方、画面に出す字の中身は Rust の側
+UI の見た目は WBP で組み、Rust は部品を名前で引いて中身を入れる。Molt が決めているのは「親クラス」と「部品の名前と型」の 2 つだけ。位置・大きさ・色・字・フォント・絵・飾りの部品は WBP で自由に直せる。押したら何が起きるか、数え方、画面に出す字の中身は Rust の側
 
-題材は見本の UI Playground(`/UnrealRuster/UIPlayground/WBP_Playground`、Rust は `Ruster/sample/src/playground.rs`)
+題材は見本の UI Playground(`/Molt/UIPlayground/WBP_Playground`、Rust は `Molt/sample/src/playground.rs`)
 
 ### 画面と部品
 
@@ -232,10 +232,10 @@ UI の見た目は WBP で組み、Rust は部品を名前で引いて中身を�
 
 ### WBP の設定
 
-- 開く前に、出力ログに `LogRuster: loaded at startup` が出ていること。`the shared wasm could not be loaded` が出ているときは、WBP を開いても保存しない(親のクラスを失う)
+- 開く前に、出力ログに `LogMolt: loaded at startup` が出ていること。`the shared wasm could not be loaded` が出ているときは、WBP を開いても保存しない(親のクラスを失う)
 - 親クラス(Parent class)は `Playground` のまま変えない。違うと Rust は何もしない
 - イベントを結ぶ設定は WBP に無い。Rust が部品を名前で探して結ぶので、詳細の Events とグラフは空のままでよい
-- 直した後は Compile を押す。足りない部品・型の違いは、`Ruster:` で始まるエラーで出る
+- 直した後は Compile を押す。足りない部品・型の違いは、`Molt:` で始まるエラーで出る
 - この章の項目名は、エディタの英語の表示での名前。この版の実画面とは照らし合わせていない
 
 ### 変えてよい見た目と守る物
@@ -260,7 +260,7 @@ UI の見た目は WBP で組み、Rust は部品を名前で引いて中身を�
 
 | 起きたこと | 原因 | 直し方 |
 |---|---|---|
-| コンパイルエラー `Ruster: ...` | 必須の部品の名前か型が違う・消した | 名前と型を上の表に合わせる |
+| コンパイルエラー `Molt: ...` | 必須の部品の名前か型が違う・消した | 名前と型を上の表に合わせる |
 | ボタンを押しても行が出ない | 上に重ねた飾りがマウスを受けている | 飾りの Visibility を Not Hit-Testable にする |
 | カードがつかめない | `Card` の上に別の部品が重なっている | 重なりの順を直す |
 | 受け皿に放しても `drag cancelled` になる | `DropZone` が別の部品の下に隠れている、または放した場所が受け皿の外 | 重なりの順と位置を直す |
@@ -285,7 +285,7 @@ uclass! {
 - Rust の `score_text` と、WBP の `ScoreText` という名前の部品が対。型は、書いたクラスかその子
 - WBP に部品が無いとエラー。`Option<T>` と書いた部品だけは無くてよい。型が違うと、どちらもエラー
 - 書ける型は、`ue.rs` にある UMG のクラスと、`uclass!` で作った UserWidget(Rust の UserWidget を WBP の中に部品として置ける)
-- 照合は、WBP のコンパイル時(コンパイルエラーになる)と、wasm の差し替え時(読み込まれている WBP を見て、LogRuster に Error)。パッケージ版では照合しない
+- 照合は、WBP のコンパイル時(コンパイルエラーになる)と、wasm の差し替え時(読み込まれている WBP を見て、LogMolt に Error)。パッケージ版では照合しない
 - 無い部品のハンドルは、関数を呼んでも何も起きず、ログも出ない
 
 ### 自分の WBP を作る
@@ -355,7 +355,7 @@ fn construct(self) {
 self.play_animation_named("Clear");     // WBP で付けた名前。頭から 1 回再生する
 ```
 
-- 再生を頼めたら true。その名前のアニメーションが無いと false で、LogRuster に `play_animation_named: no animation named ...` が出る(必ずある動きに使う)
+- 再生を頼めたら true。その名前のアニメーションが無いと false で、LogMolt に `play_animation_named: no animation named ...` が出る(必ずある動きに使う)
 - 作っていなくてもよい動き(あれば鳴らす演出)は、`if let Some(anim) = self.animation("Deal") { self.queue_play_animation_forward(anim, 1.0, false); }` と書く。無くても Error は出ない
 - 始まるのは次のフレーム。終わりの知らせは無いので、続きが要るときはアニメーションの長さの秒で `set_timer` を掛ける
 - 止める・巻き戻す・速さを変えるときは、`self.animation("Clear")` で物を引いて、`ue.rs` の `stop_animation`・`reverse_animation`・`set_playback_speed`・`is_animation_playing` などに渡す
@@ -413,7 +413,7 @@ UI Playground の「Click me」を押したときの流れ。Rust は UE 側の 
 
 - UE 側から見ると、Rust の fns は 1 つずつが本物の UE の関数。BP・タイマー・デリゲートは、相手が Rust だと知らずに呼ぶ
 - wasm の差し替えと async の 1 歩は、フレームの頭で行う。Rust の関数の途中では入れ替わらない
-- ハンドルは生ポインタではない。消えた物のハンドルで呼んでも落ちず、false / None / 0 の値が返り、理由が LogRuster に出る。`Option<T>` で受けると、消えた物は None になる
+- ハンドルは生ポインタではない。消えた物のハンドルで呼んでも落ちず、false / None / 0 の値が返り、理由が LogMolt に出る。`Option<T>` で受けると、消えた物は None になる
 - `obj.cast::<T>()` は `uclass!` の型へ、`obj.cast_ue::<T>()` は UE のクラスへ、確かめて読み替える。「無い」を渡すときは `Object::NULL`
 
 UE の型との対応(props、fns の引数と戻り値、UE の関数の包みで同じ)
@@ -431,20 +431,20 @@ UE の型との対応(props、fns の引数と戻り値、UE の関数の包み�
 | `Vec<T>` | TArray・TSet(TSet の順番は UE の中の並び) |
 | `HashMap<K, V>` | TMap(キーは整数・bool・文字列・ハンドルだけ) |
 
-型は UE 側のプロパティの型と照らす。合わない呼び出し・結び方は行わず、理由を LogRuster に出す
+型は UE 側のプロパティの型と照らす。合わない呼び出し・結び方は行わず、理由を LogMolt に出す
 
 ### クラスの定義
 
 書き方の例は [最初のクラス](#最初のクラス)
 
-- `uclass!` 1 つが、UE のクラス 1 つになる。パスは `/Script/RusterGame.<型の名前>`。UE 側の名前は PascalCase(`set_speed_from_bp` → `SetSpeedFromBp`)
-- クラスは `game/src/lib.rs` の `sample::with_classes!(...)` に並べる。並べ忘れたクラスは UE に出ない(エラーは出ない)。見本を外すときは、この行を `ruster::module!(...)` に替える。どちらも wasm に 1 つだけ書く
+- `uclass!` 1 つが、UE のクラス 1 つになる。パスは `/Script/MoltGame.<型の名前>`。UE 側の名前は PascalCase(`set_speed_from_bp` → `SetSpeedFromBp`)
+- クラスは `game/src/lib.rs` の `sample::with_classes!(...)` に並べる。並べ忘れたクラスは UE に出ない(エラーは出ない)。見本を外すときは、この行を `molt::module!(...)` に替える。どちらも wasm に 1 つだけ書く
 - 型の名前は wasm の中で重ならないこと(別のモジュールの同じ名前も重なる)。見本と同じ名前(Card・Wall など)を付けると、見本のアセットはそのクラスを親にする
 - 1 つのクラスの中で、UE の名前にすると同じになる props・fns は書けない(`set_speed` と `set__speed`、`tick` と `Tick`。UE の名前は大文字と小文字を区別しない)
-- 上の 2 つに当たる wasm は入らず、前の版が動き続ける。LogRuster に `shape could not be read: ...` と、重なった名前が出る
+- 上の 2 つに当たる wasm は入らず、前の版が動き続ける。LogMolt に `shape could not be read: ...` と、重なった名前が出る
 - props は `名前: 型 = 初期値;`。読むのは `self.名前().get()`、書くのは `self.名前().set(v)`。UE の本物のプロパティで、詳細パネルで編集でき、BP から見え、レベル・アセット・セーブに保存される。BP の右クリックのメニューには出ない。Rust のクラスを親にした BP では、My Blueprint の歯車 > Show Inherited Variables で変数の一覧に出て、ドラッグで Get・Set を置ける。ほかの BP から読み書きするときは、読み書きする fns を書く
 - ハンドルの props に入れている間、相手は GC で消えない
-- 親のクラスと同じ名前の props は作られず、LogRuster に `hides a property of the parent class` が出る
+- 親のクラスと同じ名前の props は作られず、LogMolt に `hides a property of the parent class` が出る
 - fns は `名前(引数: 型, ...) -> 戻り値の型;`。戻り値は 1 つで、参照で返す引数と enum の引数は書けない。引数は合わせて 32 マスまで(`Vec3`・`Rot` は 3、`Color` は 4、ほかは 1)
 
 fns に下の名前と形で書いた関数は、UE のイベントから呼ばれる。ほかは、UE(BP のノード・タイマー・デリゲート)から呼べる関数になる。BP の右クリックのメニューに出て、保存するとすぐ増える・消える。UE の親のクラスの関数と同じ名前の fns は、親の関数の項目から呼ぶ
@@ -456,7 +456,7 @@ fns に下の名前と形で書いた関数は、UE のイベントから呼ば�
 | `UserWidget` | `build_widget()`、`construct()`、`tick(dt: f32)`、ドラッグ&ドロップの 3 つ |
 
 - 名前か形が表と違うと、ただの関数になり、イベントでは呼ばれない(エラーは出ない)
-- 親の UE のクラスの関数と同じ名前(UE の綴りにして同じ)で形が違う fns は、UE から呼べる関数にならず、LogRuster に `has the same name as the UE function ... Rename it` が出る
+- 親の UE のクラスの関数と同じ名前(UE の綴りにして同じ)で形が違う fns は、UE から呼べる関数にならず、LogMolt に `has the same name as the UE function ... Rename it` が出る
 
 ### 継承
 
@@ -475,7 +475,7 @@ fns に下の名前と形で書いた関数は、UE のイベントから呼ば�
 - Rust の親の分も動かしたいときは、子の関数から親の関数を呼ぶ。親は、クラスの並びで子より先に書く
 - Rust のクラスを親にした WBP は、親のクラスの名前を変える・並びから外すと、親を失う。その状態で保存しない
 - Rust のクラスを親にした BP を置いた物は、形を変える差し替え(props・fns の増減)で、BP の変数に実行中に入った値が既定値に戻る。Rust の props は残る。差し替えをまたいで持ちたい値は props に置く
-- WBP を親にした Rust のクラスは作れない(作っても WBP の部品が出ない)。LogRuster に `parent ... cannot be used: 理由` が出て、そのクラスだけ作られない。逆向きの「Rust のクラスを親にした WBP」を使う
+- WBP を親にした Rust のクラスは作れない(作っても WBP の部品が出ない)。LogMolt に `parent ... cannot be used: 理由` が出て、そのクラスだけ作られない。逆向きの「Rust のクラスを親にした WBP」を使う
 
 既存の BP を親にする
 
@@ -489,17 +489,17 @@ uclass! {
 }
 ```
 
-- 親の BP は、RST_Actor か RST_Pawn を親にして作ってあること(ほかの RST_* は対象外。Rust のクラスを親にした WBP は別の形で、[UI を作る](#3-ui-を作る)のとおり)。ふつうの Actor を親にした既存の BP は、先に BP の親クラスを RST_Actor へ替える
-- 2 つ目(`Actor`)は、その BP が継いでいる ruster の型。パスは BP のアセットのパス([パスの書き方](#パスの書き方))
+- 親の BP は、MLT_Actor か MLT_Pawn を親にして作ってあること(ほかの MLT_* は対象外。Rust のクラスを親にした WBP は別の形で、[UI を作る](#3-ui-を作る)のとおり)。ふつうの Actor を親にした既存の BP は、先に BP の親クラスを MLT_Actor へ替える
+- 2 つ目(`Actor`)は、その BP が継いでいる molt の型。パスは BP のアセットのパス([パスの書き方](#パスの書き方))
 - できるのは BP の子の新しいクラス(`Brute`)で、BP そのものは変わらない。Rust の処理が要る所では `Brute` を置く・出す。クラスの並びに書くのは `Brute` だけ
 - BP の変数は `ue_prop!(self, "<BP のクラスのパス>", "変数名", 型)` で読み書きする
 - 親の BP をコンパイルし直すと、Rust のクラスは作り直され、置いてある物は置き直される
-- パスに BP が無い・BP が RST_* を継いでいないときは、Rust のクラスは作られず、LogRuster に `parent ... cannot be used: 理由` が出る
+- パスに BP が無い・BP が MLT_* を継いでいないときは、Rust のクラスは作られず、LogMolt に `parent ... cannot be used: 理由` が出る
 - BP が自分で作った関数とカスタムイベントを Rust から呼ぶ口は無い
 
 ### UE の関数を呼ぶ
 
-BP に公開された UE の関数を、Rust の関数として呼べる(`Ruster/ruster/src/ue.rs`。手では直さない)
+BP に公開された UE の関数を、Rust の関数として呼べる(`Molt/molt/src/ue.rs`。手では直さない)
 
 ```rust
 let (found, hit) = KismetSystemLibrary::line_trace_single(*self, start, end, 0, false, &ignore, 0, false, Color::WHITE, Color::WHITE, 0.0);
@@ -509,9 +509,9 @@ ue_prop!(player, "/Script/Engine.PlayerController", "bShowMouseCursor", bool).se
 - 名前は snake_case で、先頭の `K2_` は取れる。文字列は `&str`、配列は `&[T]`、構造体は `&T`、enum は `i32` で渡す
 - 参照で返す引数は戻り値に入る(戻り値、参照で返す引数の順の組)。戻り値の無い関数は、呼べたかどうかの bool が返る
 - 関数が無くプロパティでしか触れない設定は `ue_prop!`。クラスのパスは、引数で受けた物など、呼ぶたびに違ってよい
-- ソフト参照・インターフェース・デリゲートを引数に取る関数などは出ない。理由は `Ruster/ruster/ue_skipped.txt`
+- ソフト参照・インターフェース・デリゲートを引数に取る関数などは出ない。理由は `Molt/molt/ue_skipped.txt`
 - 呼べるクラスは、プロジェクト設定の Binding Classes の物。既定の `*` は、エンジン・有効なプラグイン・ゲームのモジュールの、パッケージ版にもあるクラスの全部(エディタ専用のクラスは入らない)
-- 自分の C++ に UCLASS を足した・プラグインを足した・エンジンを上げたときは、コンソールで `rst.GenBindings` を流してから `.rs` を保存する。C++ のビルドは要らない。`ue.rs` が変わった直後の 1 回だけ、cargo に 1〜2 分かかる
+- 自分の C++ に UCLASS を足した・プラグインを足した・エンジンを上げたときは、コンソールで `molt.GenBindings` を流してから `.rs` を保存する。C++ のビルドは要らない。`ue.rs` が変わった直後の 1 回だけ、cargo に 1〜2 分かかる
 - 一覧で絞るときは `*` を消し、`/Script/Engine.KismetMathLibrary` の形で並べる
 
 作る・探す入口
@@ -525,7 +525,7 @@ ue_prop!(player, "/Script/Engine.PlayerController", "bShowMouseCursor", bool).se
 | `load::<T>("パス")` / `exists("パス")` | 読む(無ければ None と Error 1 行)/ 読み込まずに有無だけを見る |
 | `class_of::<T>()` | `uclass!` のクラスそのもの。TSubclassOf を受け取る関数に渡す |
 
-`ctx` は、どの世界かを決める物。自分(`*self`)でよい。作れなければ None が返り、LogRuster に理由が出る
+`ctx` は、どの世界かを決める物。自分(`*self`)でよい。作れなければ None が返り、LogMolt に理由が出る
 
 #### パスの書き方
 
@@ -545,22 +545,22 @@ ue_prop!(player, "/Script/Engine.PlayerController", "bShowMouseCursor", bool).se
 `ue.rs` の関数はリフレクションを通るので、専用の口の 2 倍ほどかかる(パッケージ版で 1 回 約 70 ナノ秒。関数の中身は別)。tick で何度も呼ぶ物と、BP に出ていない C++ の関数は、専用の口で直に呼ぶ。C++ と Rust に同じ名前と型を 1 行ずつ書く
 
 ```cpp
-// ゲームのモジュールの .cpp。Build.cs の依存に RusterCore を足す
-#include "RST_Host.h"
-RST_HOST(my_speed, [](const AActor* Actor) -> double { return Actor->GetVelocity().Size(); });
+// ゲームのモジュールの .cpp。Build.cs の依存に MoltCore を足す
+#include "MLT_Host.h"
+MLT_HOST(my_speed, [](const AActor* Actor) -> double { return Actor->GetVelocity().Size(); });
 ```
 
 ```rust
-ruster::host! { fn my_speed(actor: Actor) -> f64; }
+molt::host! { fn my_speed(actor: Actor) -> f64; }
 
 let speed = my_speed(*self).unwrap_or(0.0);
 ```
 
 - 型は bool・i32・i64・f32・f64・`Vec3`(FVector)・`Rot`(FRotator)・`String`(FString)・ハンドルの型(UObject の子のポインタ)
 - 戻り値は `Option`。引数の物が消えた・型が違うときは C++ を呼ばずに None。戻り値の無い口は呼べたかどうかの bool
-- 名前と型が C++ と合わない wasm は読み込まず、前の版が動き続ける。LogRuster に両方の型が出る
+- 名前と型が C++ と合わない wasm は読み込まず、前の版が動き続ける。LogMolt に両方の型が出る
 - C++ の口を足す・変えるときは、エディタを閉じて C++ をビルドする。Rust 側は今までどおり保存で差し替わる
-- C++ のラムダは何も捕まえない物だけ。名前の頭の `rst_` はプラグインが使う
+- C++ のラムダは何も捕まえない物だけ。名前の頭の `molt_` はプラグインが使う
 - よく使う物はプラグインが持っている。Actor の `location`・`set_location`・`rotation`・`set_rotation`・`set_location_rotation`・`add_offset`・`forward`・`right`・`up`・`velocity`、SceneComponent の `location`・`set_location`
 
 ### タイマーとデリゲート
@@ -572,8 +572,8 @@ shape.bind("OnComponentBeginOverlap", *self, "on_touch");     // デリゲート
 ```
 
 - どちらも関数の名前で結ぶので、wasm を差し替えても残る。戻り値は、結べたかどうか
-- タイマーが呼ぶのは、自分の fns にある、引数も戻り値も無い関数。あると掛けずに false が返り、LogRuster に `set_timer failed ...` が出る。同じ関数に掛け直すと、前の分は消える
-- デリゲートが呼ぶのは、fns にあり、引数がデリゲートと同じ並び・同じ型の関数。合わなければ結ばず、LogRuster に `bind failed: デリゲート -> 関数: 理由` が出る
+- タイマーが呼ぶのは、自分の fns にある、引数も戻り値も無い関数。あると掛けずに false が返り、LogMolt に `set_timer failed ...` が出る。同じ関数に掛け直すと、前の分は消える
+- デリゲートが呼ぶのは、fns にあり、引数がデリゲートと同じ並び・同じ型の関数。合わなければ結ばず、LogMolt に `bind failed: デリゲート -> 関数: 理由` が出る
 - 同じ組を 2 回結んでも、呼ばれるのは 1 回
 - enum・uint8 の引数を持つデリゲートは結べない
 - 結んだデリゲートを外す口は無い(相手か受ける物が消えると外れる)。止めたい間は、受ける関数の頭で props の印を見て戻る。ボタンなら `set_is_enabled(false)` で押せなくできる
@@ -635,32 +635,32 @@ spawn_task(*self, async move {
 
 | マクロ | すること |
 |---|---|
-| `log!` / `warn!` / `error!` | LogRuster へ 1 行。書いた場所(ファイル:行)が付く |
+| `log!` / `warn!` / `error!` | LogMolt へ 1 行。書いた場所(ファイル:行)が付く |
 | `watch!(物, "名前", 値)` | 画面の決まった行に出し続ける。呼ぶのをやめると灰色で 5 秒残ってから消える。遊びを止めている間は消えない |
 | `watch!(式)` | 同じ。名前は式の文字と書いた場所(ファイル:行)になる |
 | `changed!(物, "名前", 値)` | 値が変わったときだけログへ出す |
 | `trace!(式)` | 「式 = 値」をログへ出し、値をそのまま返す |
 
-計測は、コンソールで `rst.Profile 1`(やめるのは `0`)。関数ごとに「Rust の中の時間」と「Rust から呼んだ UE の関数の時間」が出る。`rst.Profile dump` で、表をログと `Saved/Profiling/Ruster` の CSV に書く。起動の引数 `-RstProfile` なら、終了時に表を書く(パッケージ版でも同じ。Shipping の CSV は `%LOCALAPPDATA%\<プロジェクト名>\Saved\Profiling\Ruster`)。関数の中を分けて計るときは `ruster::scope!("名前");`(何万回も回る内側のループには書かない)
+計測は、コンソールで `molt.Profile 1`(やめるのは `0`)。関数ごとに「Rust の中の時間」と「Rust から呼んだ UE の関数の時間」が出る。`molt.Profile dump` で、表をログと `Saved/Profiling/Molt` の CSV に書く。起動の引数 `-MltProfile` なら、終了時に表を書く(パッケージ版でも同じ。Shipping の CSV は `%LOCALAPPDATA%\<プロジェクト名>\Saved\Profiling\Molt`)。関数の中を分けて計るときは `molt::scope!("名前");`(何万回も回る内側のループには書かない)
 
-`Ruster` フォルダーで `cargo test` を流すと、UE なしでゲームのロジックをテストできる。ruster ごとコンパイルするので、`ue.rs` が変わった直後は 1〜2 分かかる。UE に触らないルール(計算・判定・面のデータ)は、ruster に頼らない別のクレートに分けて `cargo test -p 名前` で流すと、待たずに済む
+`Molt` フォルダーで `cargo test` を流すと、UE なしでゲームのロジックをテストできる。molt ごとコンパイルするので、`ue.rs` が変わった直後は 1〜2 分かかる。UE に触らないルール(計算・判定・面のデータ)は、molt に頼らない別のクレートに分けて `cargo test -p 名前` で流すと、待たずに済む
 
 ### 行で止める
 
 | 操作 | すること |
 |---|---|
-| `rst.Break playground.rs:259` | その行で止める。パスは後ろだけでよい。コードの無い行なら、10 行先までの最初のコードのある行に置く |
-| `rst.Break game/src/lib.rs:32` | `lib.rs` はクレートごとにある(game・sample・ruster)。名前だけで複数に当たれば、wasm にするパッケージ(既定は game)の方に置き、ほかの候補をログに出す。ほかのクレートに置くときは `sample/src/lib.rs:32` のようにフォルダーから書く |
-| `rst.Break` | 置いた行と、置けたかどうかを出す |
-| `rst.Break.Clear [ファイル:行]` | 外す。何も書かなければ全部。置いた行は人ごとの設定に残り、次の起動でも置かれる(外すまで) |
+| `molt.Break playground.rs:259` | その行で止める。パスは後ろだけでよい。コードの無い行なら、10 行先までの最初のコードのある行に置く |
+| `molt.Break game/src/lib.rs:32` | `lib.rs` はクレートごとにある(game・sample・molt)。名前だけで複数に当たれば、wasm にするパッケージ(既定は game)の方に置き、ほかの候補をログに出す。ほかのクレートに置くときは `sample/src/lib.rs:32` のようにフォルダーから書く |
+| `molt.Break` | 置いた行と、置けたかどうかを出す |
+| `molt.Break.Clear [ファイル:行]` | 外す。何も書かなければ全部。置いた行は人ごとの設定に残り、次の起動でも置かれる(外すまで) |
 | Continue(F5)・ツールバーの Resume・Skip | 続ける。次に置いた行に来るまで流す |
 | Step Over(F10) | 次の行で止める。呼んだ関数の中では止めない |
-| Step Into(F11) | 次の行で止める。呼んだ関数の中でも止める(標準ライブラリ・依存・ruster の中は飛ばす) |
+| Step Into(F11) | 次の行で止める。呼んだ関数の中でも止める(標準ライブラリ・依存・molt の中は飛ばす) |
 | Step Out(Shift+F11) | 今の関数を抜けて、呼んだ側で止める |
 | ツールバーの Stop、PIE の窓の Esc・窓を閉じる | 続きは止めずに流して、PIE を終える |
 
 - 止まるのは PIE の中だけ。止まると PIE が一時停止になり、出力ログと右下の通知に行が出る。通知の行を押すと、その .rs を IDE で開く
-- 止まるとタブ「Rust Debugger」が開く(止めていなくても、ウィンドウ → Developer Tools → Debug から開ける)。左上が呼び出しの並び(選ぶとその段の変数、ダブルクリックで .rs を開く。標準ライブラリ・依存・ruster の段は [external code] に 1 行でまとまる)、左下が置いた行の一覧(置けなかった行は警告の色で、理由は行に重ねて出る。× で外す。上の欄に `ファイル:行` を打って Enter で足す)、右が変数の木(名前・値・型)。出力ログにも並びと変数が出る
+- 止まるとタブ「Rust Debugger」が開く(止めていなくても、ウィンドウ → Developer Tools → Debug から開ける)。左上が呼び出しの並び(選ぶとその段の変数、ダブルクリックで .rs を開く。標準ライブラリ・依存・molt の段は [external code] に 1 行でまとまる)、左下が置いた行の一覧(置けなかった行は警告の色で、理由は行に重ねて出る。× で外す。上の欄に `ファイル:行` を打って Enter で足す)、右が変数の木(名前・値・型)。出力ログにも並びと変数が出る
 - 値の出方: String と &str は "文字"、Vec と &[T] は [長さ] と要素(先頭 64 個)、Option・Result・enum は Some(5)・None、組は (3, 2.5)、UE の物(Actor・UserWidget・uclass! のクラス)は物の名前で、開くと Rust と BP で足したプロパティ
 - 呼んだ側の段では、wasm のローカルに置かれた変数は読めない(線形メモリにある物だけ出る)。読めない値は理由を <> で出す
 - ステップの途中で Rust の呼び出しが終わったら、ステップをやめて流す(次のフレームの別の処理では止まらない)
@@ -669,16 +669,16 @@ spawn_task(*self, async move {
 - 実物の置き直しの最中(形を変えた差し替え、BP のコンパイル)に来た行では止まらない。置き直しは新しい実物の `begin_play` を呼び直すので、そこに置いた行はこのときだけ素通りする
 - 止めている間は、PIE をその場で終える操作(レベルを開く・新規レベル・レイアウトの読み込み)は行われない。確認の窓は出ず、右下の通知に出る。Continue か Stop の後でやり直す
 - 置けないときは「置いた」と出さず、理由が出る。エディタが全員で使う wasm のまま(行の表を外してある。このエディタでビルドすると置ける)、.rs を wasm のビルドの後に保存した、そのファイルが wasm に無い、など。wasm が差し替わるたびに置き直す
-- 行の表と変数の情報は `Cargo.toml` の `[profile.dev]` の `debug = "full"`・`opt-level = 0` が作る。ここを変えると置けない・変数がほとんど読めない。ruster(`opt-level = 3`・`debug = false`)の中には置けない
+- 行の表と変数の情報は `Cargo.toml` の `[profile.dev]` の `debug = "full"`・`opt-level = 0` が作る。ここを変えると置けない・変数がほとんど読めない。molt(`opt-level = 3`・`debug = false`)の中には置けない
 - 無い物: 値の書き換え、式の評価、条件付きの止め。HashMap などの中身は構造体のまま出る
 
 ### ホットリロード
 
-1. `Ruster` フォルダーの `.rs` か `Cargo.toml` を保存する。エディタに触らなくても、PIE 中でも始まる
+1. `Molt` フォルダーの `.rs` か `Cargo.toml` を保存する。エディタに触らなくても、PIE 中でも始まる
 2. cargo が走り、通ると次のフレームの頭で wasm が差し替わる
-3. 差し替えが通った wasm だけが `Ruster/game.wasm` へ写され、出力ログに `LogRuster: reloaded: total ... ms`、右下に通知が出る
+3. 差し替えが通った wasm だけが `Molt/game.wasm` へ写され、出力ログに `LogMolt: reloaded: total ... ms`、右下に通知が出る
 
-保存を待たずに流すときは、コンソールで `rst.Build`。エディタの起動時にも 1 回ビルドする
+保存を待たずに流すときは、コンソールで `molt.Build`。エディタの起動時にも 1 回ビルドする
 
 クラスの親・props・widgets・fns(形)が変わったとき
 
@@ -689,27 +689,27 @@ spawn_task(*self, async move {
 
 | 起きたこと | どうなるか |
 |---|---|
-| cargo が通らない | 何も差し替わらず、前の動きのまま。エラーは LogRuster の `cargo:` の行と右下の通知 |
+| cargo が通らない | 何も差し替わらず、前の動きのまま。エラーは LogMolt の `cargo:` の行と右下の通知 |
 | 来た wasm が読めない・版が違う | 入れずに、前の wasm が動き続ける |
 | panic、範囲外の読み書き、長すぎる呼び出し | wasm の中で止まる。UE は落ちない。そのフレームの残りに来た呼び出しは捨てられ、次のフレームから続く。止まる前に書いた props は残る |
 
-`Ruster` フォルダーの直下に `.rst-hold` という名前のファイルがある間は、保存しても自動ビルドしない。消すと、その間に保存があったときだけ 1 回ビルドする。続けて何ファイルも書き換える間(AI に書かせるときなど)に使う
+`Molt` フォルダーの直下に `.molt-hold` という名前のファイルがある間は、保存しても自動ビルドしない。消すと、その間に保存があったときだけ 1 回ビルドする。続けて何ファイルも書き換える間(AI に書かせるときなど)に使う
 
 ### 設定
 
 | 場所 | 項目 | 既定 | 中身 |
 |---|---|---|---|
 | プロジェクト設定 | Enabled | オン | オフにすると wasm を読まず、Rust のクラスも作らない。オフのままレベルを開くと、置いてある Rust のクラスの物はレベルから消える。そのまま保存しない |
-| | Workspace | `Ruster` | Cargo.toml のあるフォルダー。そこに Cargo.toml が無ければ、起動時にプラグインの雛形が写される。Cargo.toml を自分で先に置くと何も写されず、ruster・sample も来ない |
+| | Workspace | `Molt` | Cargo.toml のあるフォルダー。そこに Cargo.toml が無ければ、起動時にプラグインの雛形が写される。Cargo.toml を自分で先に置くと何も写されず、molt・sample も来ない |
 | | Package | `game` | wasm にするパッケージ。wasm と形の控えの名前になる |
-| | Shared Wasm Dir | `Ruster` | 全員で使う wasm の置き場。変えるとパッケージに入らないので、変えない |
+| | Shared Wasm Dir | `Molt` | 全員で使う wasm の置き場。変えるとパッケージに入らないので、変えない |
 | | Call Time Limit Seconds | 5 | Rust の 1 回の呼び出しを止める秒数。0 で止めない |
 | | Binding Classes | `*`(全クラス) | `ue.rs` に書き出す UE のクラス。絞ると、`ue.rs` が変わった直後と初回のコンパイルが短くなる |
 | エディタの環境設定(人ごと) | Build On Save | オン | 保存で自動ビルド |
 | | Build Delay Seconds | 0.1 | 保存が止んでから待つ秒数 |
 | | Build On Startup | オン | 起動時に 1 回ビルド |
 
-どちらも Plugins → Unreal Ruster にある。2 つのビルドをオフにしても、`Ruster` に置いてある wasm でそのまま動く。Rust を入れていない人はこの形で使う(書き換えはできない)
+どちらも Plugins → Molt にある。2 つのビルドをオフにしても、`Molt` に置いてある wasm でそのまま動く。Rust を入れていない人はこの形で使う(書き換えはできない)
 
 ### 未対応
 
@@ -717,7 +717,7 @@ spawn_task(*self, async move {
 
 - Win64 以外のプラットフォーム。家庭用ゲーム機も含む(パッケージは JIT を使わない形にしてあるが、対象にしていない)
 - エンジンの側(`Engine/Plugins/Marketplace`)に入れる置き方。プロジェクトの `Plugins` に入れる
-- RST_Actor・RST_Pawn 以外を継いだ BP を親にした Rust のクラス
+- MLT_Actor・MLT_Pawn 以外を継いだ BP を親にした Rust のクラス
 - レプリケーション・RPC
 - マップのキーに小数・構造体。fns の enum の引数と、参照で返す引数
 - enum・uint8 の引数を持つデリゲート。結んだデリゲートを外す口
@@ -734,16 +734,16 @@ spawn_task(*self, async move {
 
 | 生成物 | いつ作られるか | 置き場 | 版管理 |
 |---|---|---|---|
-| `ue.rs`・`ue_skipped.txt` | `rst.GenBindings` を流したとき。自動では流れない | `Ruster/ruster` | 入れる |
-| cargo の出力 | `.rs`・`Cargo.toml` の保存、エディタの起動時、`rst.Build` | `Ruster/target` | 入れない |
-| 全員で使う wasm、形の控え | 差し替えが通ったとき | `Ruster/game.wasm`・`game.shape` | 入れる |
-| 出荷用の wasm | `rst.BuildRelease`、パッケージのクックの頭 | `Ruster/game.release.wasm` | 入れる |
-| パッケージに組み込む C | パッケージの C++ のビルドの前(uplugin の PreBuildSteps が `Tools/MakeW2C.py` を流す) | `Intermediate/RusterW2C` | 入れない |
+| `ue.rs`・`ue_skipped.txt` | `molt.GenBindings` を流したとき。自動では流れない | `Molt/molt` | 入れる |
+| cargo の出力 | `.rs`・`Cargo.toml` の保存、エディタの起動時、`molt.Build` | `Molt/target` | 入れない |
+| 全員で使う wasm、形の控え | 差し替えが通ったとき | `Molt/game.wasm`・`game.shape` | 入れる |
+| 出荷用の wasm | `molt.BuildRelease`、パッケージのクックの頭 | `Molt/game.release.wasm` | 入れる |
+| パッケージに組み込む C | パッケージの C++ のビルドの前(uplugin の PreBuildSteps が `Tools/MakeW2C.py` を流す) | `Intermediate/MoltW2C` | 入れない |
 | プラグインの DLL | プロジェクトのビルド | プラグインの `Binaries` | |
 
 - Binding Classes を変えたら、書き出してからビルドする(別の段)
 - エディタの cargo は開発用の設定(最適化なし、行の表と変数の情報あり)で流れる。全員で使う wasm へ写すときに行の表と変数の情報(`.debug_*`)を外す。最適化していないので、Rust の重いループは約 13 倍遅い。出荷には release でビルドした `game.release.wasm` を使う
-- チームで使うときは `Ruster` フォルダーを版管理に入れる。Rust を入れていない人も、その wasm で動く
+- チームで使うときは `Molt` フォルダーを版管理に入れる。Rust を入れていない人も、その wasm で動く
 
 ### 形の控え
 
@@ -751,10 +751,10 @@ Rust のクラスの形だけを書いたテキスト(`.shape`)。Rust のクラ
 
 手では書き換えない。エディタが、起動時と差し替えが通るたびに wasm に合わせて書く
 
-| 順 | 起動時に読む物 | 読めたとき | ログ(LogRuster) |
+| 順 | 起動時に読む物 | 読めたとき | ログ(LogMolt) |
 |---|---|---|---|
-| 1 | `Ruster/game.wasm` | クラスができて動く | `loaded at startup` |
-| 2 | `Ruster/game.shape` | クラスだけできる | Error `the shared wasm could not be loaded (...). The Rust classes were created from ...` |
+| 1 | `Molt/game.wasm` | クラスができて動く | `loaded at startup` |
+| 2 | `Molt/game.shape` | クラスだけできる | Error `the shared wasm could not be loaded (...). The Rust classes were created from ...` |
 | 3 | 配る控え(プラグインの `Rust/sample/sample.shape`。見本のクラスの形) | 見本のクラスだけできる。エディタは続けて最初のビルドを流す | Warning `there is no shared wasm yet (...)` |
 | 4 | どれも無い | Rust のクラスは無い。Rust のクラスを使うレベル・BP・WBP を保存しない | wasm はあるのに読めないときだけ Error |
 
@@ -767,29 +767,29 @@ Rust のクラスの形だけを書いたテキスト(`.shape`)。Rust のクラ
 | 行で止める | PIE で使える | 無い |
 | 部品の名前の契約の照合 | WBP のコンパイル時と、差し替え時 | しない |
 | `ue.rs` の書き出し、点検 | 使える | 無い |
-| ログ | LogRuster に出る | Development は出る。Shipping は出ない |
+| ログ | LogMolt に出る | Development は出る。Shipping は出ない |
 | 起動の引数 `?game=` | 効く | Development は効く。Shipping では効かない |
 | セーブの場所 | プロジェクトの `Saved/SaveGames` | Development はステージ先の `Saved`、Shipping は `%LOCALAPPDATA%\<プロジェクト名>\Saved` |
 | メッシュの当たり判定 | メッシュのコンパイルが終わるまで無い(最初の数フレーム) | 最初からある |
 
-Shipping で動きを外から確かめたいときは、ログの代わりにセーブファイルなどの印を残す(Shape Rush の `-RstDemo` がこの形)
+Shipping で動きを外から確かめたいときは、ログの代わりにセーブファイルなどの印を残す(Shape Rush の `-MltDemo` がこの形)
 
 ### パッケージの手順
 
 UE のふつうの手順に、下の 1 が加わる。別に入れる物は無い(wasm2c はプラグインに同梱、Python は UE に入っている物を使う)
 
-1. 文字のパスで読む WBP と BP があれば、そのフォルダーを「常にクックするフォルダー」に入れる。見本を入れるなら `/UnrealRuster/ShapeRush`・`/UnrealRuster/UIPlayground`・`/UnrealRuster/ClassGallery`
+1. 文字のパスで読む WBP と BP があれば、そのフォルダーを「常にクックするフォルダー」に入れる。見本を入れるなら `/Molt/ShapeRush`・`/Molt/UIPlayground`・`/Molt/ClassGallery`
 2. パッケージする
 
 ```txt
 <エンジン>\Engine\Build\BatchFiles\RunUAT.bat BuildCookRun -project=<.uproject> -noP4 -platform=Win64 -clientconfig=Development -build -cook -stage -pak -stagingdirectory=<出力先>
 ```
 
-パッケージのビルドの中で起きること。行はパッケージの出力(UAT のログ)に `UnrealRuster:` と `wasm2c:` で出る
+パッケージのビルドの中で起きること。行はパッケージの出力(UAT のログ)に `Molt:` と `wasm2c:` で出る
 
-- C++ のビルドの前に、プラグインの PreBuildSteps が `cargo build --release` を流し、できた wasm を `wasm2c` で C にする(`Intermediate/RusterW2C`)。C++ のビルドがそれを EXE に組み込む
-- Rust の無い機械と、cargo が通らないときは、版管理に入っている `Ruster/game.release.wasm` を C にする(Warning が出る)。それも無ければビルドが止まる。`game.release.wasm` はエディタのコンソールの `rst.BuildRelease` とクックの頭で作られる
-- Rust のワークスペース(`Ruster/Cargo.toml`)が無いプロジェクトでは何もしない
+- C++ のビルドの前に、プラグインの PreBuildSteps が `cargo build --release` を流し、できた wasm を `wasm2c` で C にする(`Intermediate/MoltW2C`)。C++ のビルドがそれを EXE に組み込む
+- Rust の無い機械と、cargo が通らないときは、版管理に入っている `Molt/game.release.wasm` を C にする(Warning が出る)。それも無ければビルドが止まる。`game.release.wasm` はエディタのコンソールの `molt.BuildRelease` とクックの頭で作られる
+- Rust のワークスペース(`Molt/Cargo.toml`)が無いプロジェクトでは何もしない
 
 「常にクックするフォルダー」を `Config/DefaultGame.ini` に直接書くとき
 
@@ -798,7 +798,7 @@ UE のふつうの手順に、下の 1 が加わる。別に入れる物は無�
 +DirectoriesToAlwaysCook=(Path="/Game/UI")
 ```
 
-Shipping で出す画面は、`Config/DefaultEngine.ini` の `[/Script/EngineSettings.GameMapsSettings]` で決める。`GlobalDefaultGameMode=/Script/RusterGame.PlaygroundMode` のように既定の GameMode を書くか、`GameDefaultMap=` に GameMode Override を持つレベルを書く。レベルを作らずに済ませるなら、`GameDefaultMap=/Engine/Maps/Entry.Entry` と既定の GameMode の組でよい(どちらの形も Shipping で確かめた)
+Shipping で出す画面は、`Config/DefaultEngine.ini` の `[/Script/EngineSettings.GameMapsSettings]` で決める。`GlobalDefaultGameMode=/Script/MoltGame.PlaygroundMode` のように既定の GameMode を書くか、`GameDefaultMap=` に GameMode Override を持つレベルを書く。レベルを作らずに済ませるなら、`GameDefaultMap=/Engine/Maps/Entry.Entry` と既定の GameMode の組でよい(どちらの形も Shipping で確かめた)
 
 出荷の前に、パッケージした EXE を 1 回起動して、Rust の側が動くことを見る
 
@@ -809,46 +809,46 @@ Shipping で出す画面は、`Config/DefaultEngine.ini` の `[/Script/EngineSet
 | 物 | 入り方 | 置き場(ステージ先) |
 |---|---|---|
 | wasm(C にした物)と wasm2c のランタイム | ゲームの EXE に組み込まれる | ファイルは無い |
-| wabt の `LICENSE` | 自動で入る | `<プロジェクト名>/Plugins/UnrealRuster/Source/ThirdParty/wabt/` の下 |
+| wabt の `LICENSE` | 自動で入る | `<プロジェクト名>/Plugins/Molt/Source/ThirdParty/wabt/` の下 |
 | Rust のクラスを親にした WBP・BP、レベル | ふつうのアセットとしてクックされる | pak の中 |
 
 - wasm・形の控え・`wasmtime.dll` はパッケージに入らない(wasmtime はエディタだけで使う)
-- Rust の側が入っているかは、Development のログの `LogRuster: wasm2c: running the compiled-in wasm` で見る。出ないときは、プラグインが `<プロジェクト>/Plugins` にあるかを見る(`AdditionalPluginDirectories` でプラグインのフォルダーそのものを指した形では入らない。[導入](#導入))
+- Rust の側が入っているかは、Development のログの `LogMolt: wasm2c: running the compiled-in wasm` で見る。出ないときは、プラグインが `<プロジェクト>/Plugins` にあるかを見る(`AdditionalPluginDirectories` でプラグインのフォルダーそのものを指した形では入らない。[導入](#導入))
 - この仕組みはプロジェクトのターゲットのビルドで効く。C++ プロジェクトが前提なのはこのため
 - ライセンスの表記は [README](../README.md) の「ライセンス」
 
 
 ## 付録 困ったとき
 
-見る場所は、出力ログの `LogRuster` と右下の通知。Shipping のパッケージ版はログが出ないので、Development で確かめる。プラグインの約束が今の環境で守られているかは `pwsh Tools/SelfTest.ps1`(プラグインのフォルダーで流す)
+見る場所は、出力ログの `LogMolt` と右下の通知。Shipping のパッケージ版はログが出ないので、Development で確かめる。プラグインの約束が今の環境で守られているかは `pwsh Tools/SelfTest.ps1`(プラグインのフォルダーで流す)
 
 ### 導入で止まる
 
-| 起きたこと | LogRuster の行 | すること |
+| 起きたこと | LogMolt の行 | すること |
 |---|---|---|
-| 右下に `Unreal Ruster: Rust classes are not running` が出たまま | `... the wasm target is not installed. Run: rustup target add wasm32-unknown-unknown` | 書いてあるコマンドを流し、通知の Build Again を押す |
-| `Ruster/game.wasm` ができない | `... cargo could not be started. Install Rust (rustup), ...` | Rust を入れ、ターゲットを足す。`cargo` に PATH を通してエディタを開き直す |
+| 右下に `Molt: Rust classes are not running` が出たまま | `... the wasm target is not installed. Run: rustup target add wasm32-unknown-unknown` | 書いてあるコマンドを流し、通知の Build Again を押す |
+| `Molt/game.wasm` ができない | `... cargo could not be started. Install Rust (rustup), ...` | Rust を入れ、ターゲットを足す。`cargo` に PATH を通してエディタを開き直す |
 | 同上 | `cargo: error...` | Rust のコンパイルエラー。続く `cargo:` の行に、rustc の元の形(場所・コードの抜粋・help)が出る |
 | エディタで Rust が動かない | `wasmtime.dll could not be loaded: ...` | プラグインの `Source/ThirdParty/wasmtime/lib/Win64` に DLL があるかを見る |
-| パッケージのビルドが止まる | `UnrealRuster: error: the bundled wasm2c is missing` | プラグインを入れ直す(`Source/ThirdParty/wabt` が要る) |
-| 同上 | `UnrealRuster: error: there is no wasm to package` | Rust を入れるか、Rust のある機械で `rst.BuildRelease` を流して `game.release.wasm` を版管理に入れる |
+| パッケージのビルドが止まる | `Molt: error: the bundled wasm2c is missing` | プラグインを入れ直す(`Source/ThirdParty/wabt` が要る) |
+| 同上 | `Molt: error: there is no wasm to package` | Rust を入れるか、Rust のある機械で `molt.BuildRelease` を流して `game.release.wasm` を版管理に入れる |
 | プロジェクトが開けない(モジュールが無い) | | C++ プロジェクトとしてビルドする |
-| 起動時に Error | `the shared wasm could not be loaded (...). The Rust classes were created from ...shape` | 形の控えからクラスだけを作った。中身は動かない。wasm を作り直す(エディタの起動時のビルドか `rst.Build`) |
+| 起動時に Error | `the shared wasm could not be loaded (...). The Rust classes were created from ...shape` | 形の控えからクラスだけを作った。中身は動かない。wasm を作り直す(エディタの起動時のビルドか `molt.Build`) |
 | 同上 | `the shared wasm could not be loaded and there is no shape file` | クラスも作れていない。Rust のクラスを使うレベルや BP を保存しない |
 
 ### 書き換えても変わらない
 
 | 起きたこと | 見る所 | すること |
 |---|---|---|
-| 保存しても何も起きない | `auto build is on hold while .rst-hold exists` | `Ruster/.rst-hold` を消す |
-| 同上 | 行が何も出ない | エディタの環境設定の Build On Save。プロジェクト設定の Enabled。保存したファイルが `Ruster` の中か |
+| 保存しても何も起きない | `auto build is on hold while .molt-hold exists` | `Molt/.molt-hold` を消す |
+| 同上 | 行が何も出ない | エディタの環境設定の Build On Save。プロジェクト設定の Enabled。保存したファイルが `Molt` の中か |
 | 新しいクラスが UE に出ない | 並べただけでは何も出ない。そのクラスを `spawn`・`create_widget` などで作ろうとすると `... No Rust class with that name is in the wasm` | `sample::with_classes!(...)` の並びに足す |
 | 差し替えたのに弾かれた | `wasm was rejected, the previous one keeps running: ...` | 理由が続きに出る |
-| 同上 | `wasm has a different ABI version (wanted N)` | プラグインの C++ と `Ruster/ruster` の版が食い違っている。そろえてビルドし直す |
+| 同上 | `wasm has a different ABI version (wanted N)` | プラグインの C++ と `Molt/molt` の版が食い違っている。そろえてビルドし直す |
 
 ### 動いている途中で止まる
 
-| 起きたこと | LogRuster の行 | すること |
+| 起きたこと | LogMolt の行 | すること |
 |---|---|---|
 | Rust が panic した | `panic: ...`(場所つき)と `rust stopped and will be restarted next frame` | panic の場所を直す |
 | 重い処理・無限ループ | `rust stopped ...`(時間切れ) | ループを直す。重い初期化なら Call Time Limit Seconds を伸ばす。Rust から呼んだ UE の処理(大きなアセットの `load` など)の時間も数える |
@@ -857,11 +857,11 @@ Shipping で出す画面は、`Config/DefaultEngine.ini` の `[/Script/EngineSet
 
 ### 呼んでも何も起きない
 
-消えた物・無い関数を呼んでも落ちず、理由が LogRuster に 1 行出る。直し方が行から読めない物だけ挙げる
+消えた物・無い関数を呼んでも落ちず、理由が LogMolt に 1 行出る。直し方が行から読めない物だけ挙げる
 
-| LogRuster の行 | 原因 |
+| LogMolt の行 | 原因 |
 |---|---|
-| `function was not found: クラス::関数`、`the Rust wrapper does not match the function ...` | `ue.rs` が今のエンジンと合っていない。`rst.GenBindings` で書き出し直す |
+| `function was not found: クラス::関数`、`the Rust wrapper does not match the function ...` | `ue.rs` が今のエンジンと合っていない。`molt.GenBindings` で書き出し直す |
 | `object was not found: パス` | `load` のパスが違う。コンテンツブラウザで見える場所と名前を `/Game/Folder/Name` の形で書く。プラグインの中の物は `/プラグイン名/Folder/Name` |
 | `set_timer failed (... or it takes arguments)` | 関数が fns に無いか、引数か戻り値がある。タイマーに掛けるのは `名前();` の形の関数だけ |
 | `add_component failed (... or the class is abstract)`、`new_widget failed ...` | そのままでは置けない型(UE の抽象クラス)を渡した。置ける子の型にする。`new_widget` は、同じ名前で別の型の部品がもうあるときも出る |
@@ -870,7 +870,7 @@ Shipping で出す画面は、`Config/DefaultEngine.ini` の `[/Script/EngineSet
 
 | 起きたこと | すること |
 |---|---|
-| WBP がコンパイルエラーになる、LogRuster に WBP のパスつきの Error が出る、部品を触っても何も起きない | Rust の `widgets` に書いた名前と型の部品を WBP に置く。無くてよい部品は `Option<T>` にする |
+| WBP がコンパイルエラーになる、LogMolt に WBP のパスつきの Error が出る、部品を触っても何も起きない | Rust の `widgets` に書いた名前と型の部品を WBP に置く。無くてよい部品は `Option<T>` にする |
 | パッケージ版で WBP が出ない | 文字のパスで読む WBP を「常にクックするフォルダー」に入れる |
 | キーが効かない | ゲームの画面を 1 回クリックする(UE の仕様) |
 | ドラッグが始まらない・放しても何も起きない | fns の名前と形を見る([ドラッグとドロップを書く](#ドラッグとドロップを書く))。エラーは出ない |

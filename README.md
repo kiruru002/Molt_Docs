@@ -1,4 +1,4 @@
-# UnrealRuster Guide
+# Molt Guide
 
 Write Unreal Engine gameplay classes in Rust, compile them to WebAssembly, and swap them in without restarting the editor.
 

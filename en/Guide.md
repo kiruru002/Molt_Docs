@@ -1,4 +1,4 @@
-# UnrealRuster Guide
+# Molt Guide
 
 Version: 0.2.0 (UE 5.9, Win64, Wasmtime 51.0.0, wabt 1.0.38)
 
@@ -29,14 +29,14 @@ The target is UE 5.9 (checked with the installed 5.9.0), Win64, and C++ projects
 | Move cards and other items by drag and drop | Verified (including Shipping) |
 | Write each of the 10 classes that can be a parent, using it as the parent | Verified (Class Gallery sample) |
 | Create a BP with a Rust class as the parent | Verified (same as above) |
-| Create a Rust class with an existing BP as the parent | Verified (same as above). The BP must inherit from RST_Actor or RST_Pawn |
+| Create a Rust class with an existing BP as the parent | Verified (same as above). The BP must inherit from MLT_Actor or MLT_Pawn |
 
 Items not built are listed in [Not supported](#not-supported)
 
 ### Main limitations
 
 - The plugin reads one wasm file. All classes are in it
-- 10 UE classes can be parents (Object, Actor, ActorComponent, Pawn, Character, PlayerController, GameModeBase, HUD, UserWidget, SaveGame), plus BPs that inherit from RST_Actor or RST_Pawn
+- 10 UE classes can be parents (Object, Actor, ActorComponent, Pawn, Character, PlayerController, GameModeBase, HUD, UserWidget, SaveGame), plus BPs that inherit from MLT_Actor or MLT_Pawn
 - State can only be stored in props. Rust types cannot have fields. `static` starts from scratch every time the code is swapped
 - Rust is called only from the game thread. A single call is stopped if it takes longer than 5 seconds (default). Time spent in UE calls made from Rust is also counted
 - No replication or RPC
@@ -48,39 +48,39 @@ Items not built are listed in [Not supported](#not-supported)
 
 ![Architecture](figures/architecture.svg)
 
-Arrows point from the side that uses something to the side that is used. The two thick lines are the boundary between UE and Rust. Packaged builds include only RusterVM and RusterCore. The wasm is converted to C and built into RusterVM (wasmtime.dll is not included). RusterEd (save watching, swapping, tools) and RusterBP (nodes that show Rust fns in the BP menu) are editor-only
+Arrows point from the side that uses something to the side that is used. The two thick lines are the boundary between UE and Rust. Packaged builds include only MoltVM and MoltCore. The wasm is converted to C and built into MoltVM (wasmtime.dll is not included). MoltEd (save watching, swapping, tools) and MoltBP (nodes that show Rust fns in the BP menu) are editor-only
 
 ## 2. Getting started
 
 ### Installation
 
-1. Place the plugin in `<Project>/Plugins/UnrealRuster` (enabled by default)
+1. Place the plugin in `<Project>/Plugins/Molt` (enabled by default)
 2. Build the project (for the editor). For a new project, choose C++ when you create it (Games → Blank, Project Defaults set to C++). For a BP-only project, first add one C++ class
-3. Open the editor. A `Ruster` folder is created directly under the project, and cargo runs once to create `Ruster/game.wasm`. The first cargo run takes 1 to 2 minutes, because the UE function wrapper `ue.rs` is large. From the second run on, it takes about 1 second
+3. Open the editor. A `Molt` folder is created directly under the project, and cargo runs once to create `Molt/game.wasm`. The first cargo run takes 1 to 2 minutes, because the UE function wrapper `ue.rs` is large. From the second run on, it takes about 1 second
 
-You can also place the plugin in another folder and write that folder itself (`.../UnrealRuster`) in `AdditionalPluginDirectories` in the `.uproject`. The editor will run this way, since it loads the DLL built by the other project. However, the UE build only searches for plugins in child folders of the location written, so in this form it does not find the plugin. Packaging finishes without an error, but the plugin does not end up in the game EXE (checked with Shipping). For games you ship, use the placement in step 1
+You can also place the plugin in another folder and write that folder itself (`.../Molt`) in `AdditionalPluginDirectories` in the `.uproject`. The editor will run this way, since it loads the DLL built by the other project. However, the UE build only searches for plugins in child folders of the location written, so in this form it does not find the plugin. Packaging finishes without an error, but the plugin does not end up in the game EXE (checked with Shipping). For games you ship, use the placement in step 1
 
-If `LogRuster: loaded at startup` appears in the Output Log, the plugin is loaded. On the first run of a new project, the warning `there is no shared wasm yet` appears before cargo finishes. This is the normal flow. If it does not appear, see [Stuck at installation](#stuck-at-installation)
+If `LogMolt: loaded at startup` appears in the Output Log, the plugin is loaded. On the first run of a new project, the warning `there is no shared wasm yet` appears before cargo finishes. This is the normal flow. If it does not appear, see [Stuck at installation](#stuck-at-installation)
 
-The `Ruster` folder holds all the Rust for this project. The inside of the plugin is not rewritten
+The `Molt` folder holds all the Rust for this project. The inside of the plugin is not rewritten
 
 | Item | What it is | Version control |
 |---|---|---|
 | `Cargo.toml` | Workspace definition. Copied once at first, then it is yours. You may add crates (not overwritten when the plugin is upgraded) | Check in |
 | `game` | Your game crate. Write classes here. This becomes the wasm | Check in |
-| `sample`・`ruster` | Sample crates and the Rust-side entry point (includes `ue.rs`, the UE function wrapper) | Check in. Overwritten when the plugin is upgraded, so do not edit |
+| `sample`・`molt` | Sample crates and the Rust-side entry point (includes `ue.rs`, the UE function wrapper) | Check in. Overwritten when the plugin is upgraded, so do not edit |
 | `game.wasm`・`game.shape` | The wasm used by everyone, and the shape reference file ([Shape files](#shape-files)) | Check in |
 | `game.release.wasm` | Wasm for shipping (optimized; see [Packaging steps](#packaging-steps)) | Check in |
 | `target` | cargo output | Do not check in |
 
-The sample source is in `Ruster/sample/src`. It is included in `game` and built into the same wasm. The levels and WBPs are in the plugin's Content (turn on "Show Plugin Content" in the Content Browser settings to see them)
+The sample source is in `Molt/sample/src`. It is included in `game` and built into the same wasm. The levels and WBPs are in the plugin's Content (turn on "Show Plugin Content" in the Content Browser settings to see them)
 
 | Sample | Source | GameMode | Level | WBP |
 |---|---|---|---|---|
 | Conveyor (the smallest class) | `lib.rs` | | | |
-| Shape Rush (one full game) | `arena.rs` | `ArenaMode` | `/UnrealRuster/ShapeRush/L_ShapeRush` | `/UnrealRuster/ShapeRush/WBP_ScoreBoard` |
-| UI Playground (UMG events) | `playground.rs` | `PlaygroundMode` | `/UnrealRuster/UIPlayground/L_UIPlayground` | `/UnrealRuster/UIPlayground/WBP_Playground` |
-| Class Gallery (one class at a time, for each class that can be a parent) | `gallery.rs`・`blueprint_parent.rs` | `BP_GalleryMode` (BP with `GalleryMode` as its parent) | `/UnrealRuster/ClassGallery/L_ClassGallery` | |
+| Shape Rush (one full game) | `arena.rs` | `ArenaMode` | `/Molt/ShapeRush/L_ShapeRush` | `/Molt/ShapeRush/WBP_ScoreBoard` |
+| UI Playground (UMG events) | `playground.rs` | `PlaygroundMode` | `/Molt/UIPlayground/L_UIPlayground` | `/Molt/UIPlayground/WBP_Playground` |
+| Class Gallery (one class at a time, for each class that can be a parent) | `gallery.rs`・`blueprint_parent.rs` | `BP_GalleryMode` (BP with `GalleryMode` as its parent) | `/Molt/ClassGallery/L_ClassGallery` | |
 
 - Shape Rush and UI Playground work even if nothing is placed in the level. Switching is done by GameMode only. Class Gallery runs with the bundled level. Its GameMode is a BP, and it selects the player controller, pawn, and HUD using the BP defaults
 - Samples work while `game` includes them (`sample::with_classes!` in `game/src/lib.rs`). After you remove them, only the class shells remain and they do not run. The assets are not broken
@@ -92,7 +92,7 @@ The `UnrealEditor.exe` in the commands below is in the engine's `Engine\Binaries
 A top-down arena. Move the ball to collect cones, and avoid the cubes that chase you
 
 ```txt
-UnrealEditor.exe <.uproject> /Engine/Maps/Entry?game=/Script/RusterGame.ArenaMode -game -windowed -ResX=1280 -ResY=720
+UnrealEditor.exe <.uproject> /Engine/Maps/Entry?game=/Script/MoltGame.ArenaMode -game -windowed -ResX=1280 -ResY=720
 ```
 
 Open a level with GameMode set to `ArenaMode` (the bundled `L_ShapeRush`), or set the project's default GameMode to `ArenaMode`. Either works
@@ -113,12 +113,12 @@ Move with WASD or the arrow keys. After you are caught, press R to retry. Keyboa
 - Pressing R resets the score to 0. Log: `restarted`
 - The light blue row at the top left is the debug display for the Conveyor placed in the same level
 
-If you add the launch argument `-RstDemo`, the game plays itself and closes after 2 rounds. When it passes, the log shows `demo: finished, quitting`, and save files with each round's score in the name (`ShapeRushDemo_round1_score...`) remain. Shipping builds show no log, so check these files instead
+If you add the launch argument `-MltDemo`, the game plays itself and closes after 2 rounds. When it passes, the log shows `demo: finished, quitting`, and save files with each round's score in the name (`ShapeRushDemo_round1_score...`) remain. Shipping builds show no log, so check these files instead
 
 ### UI Playground
 
 ```txt
-UnrealEditor.exe <.uproject> /Engine/Maps/Entry?game=/Script/RusterGame.PlaygroundMode -game -windowed -ResX=1280 -ResY=720 -log
+UnrealEditor.exe <.uproject> /Engine/Maps/Entry?game=/Script/MoltGame.PlaygroundMode -game -windowed -ResX=1280 -ResY=720 -log
 ```
 
 `-log` opens the log window. For the names of the widgets on screen, see the diagram in [Screens and widgets](#screens-and-widgets)
@@ -138,14 +138,14 @@ UnrealEditor.exe <.uproject> /Engine/Maps/Entry?game=/Script/RusterGame.Playgrou
 
 - Each action outputs one line (the slider outputs lines while it moves). After steps 8 and 9, the counted value and the card position are kept
 - The slider value did not change when I clicked once on the track. Drag the thumb
-- If the screen is empty and the log shows the Error `UI Playground needs /UnrealRuster/UIPlayground/WBP_Playground...`, the WBP is missing. Reinstall `Content/UIPlayground` from the plugin, using the distributed copy
+- If the screen is empty and the log shows the Error `UI Playground needs /Molt/UIPlayground/WBP_Playground...`, the WBP is missing. Reinstall `Content/UIPlayground` from the plugin, using the distributed copy
 
 ### Class Gallery
 
 Lines up the classes that can be parents, one at a time, so you can see each one running
 
 ```txt
-UnrealEditor.exe <.uproject> /UnrealRuster/ClassGallery/L_ClassGallery -game -windowed -ResX=1280 -ResY=720 -log
+UnrealEditor.exe <.uproject> /Molt/ClassGallery/L_ClassGallery -game -windowed -ResX=1280 -ResY=720 -log
 ```
 
 Eleven platforms line up horizontally. Each platform is one item. When that item's class runs, the platform turns green (gray = not yet, red = did not run after 6 seconds). The shape on each platform is moved by that item's class itself
@@ -162,10 +162,10 @@ Eleven platforms line up horizontally. Each platform is one item. When that item
 
 ### Your first class
 
-1. Open `Ruster/game/src/lib.rs` and add the code below
+1. Open `Molt/game/src/lib.rs` and add the code below
 
 ```rust
-use ruster::{load, uclass, Actor, Object, Rot, StaticMeshComponent};
+use molt::{load, uclass, Actor, Object, Rot, StaticMeshComponent};
 
 uclass! {
     pub Spinner : Actor;
@@ -195,15 +195,15 @@ impl Spinner {
 }
 ```
 
-2. Inside the parentheses of `sample::with_classes!();` at the end of the same file, add `Spinner` and save (`sample::with_classes!(Spinner);`). `Ruster: reloaded in ... ms` appears at the bottom right. If the build fails, `build failed, the previous code keeps running` appears, and the location is shown on the `cargo:` line in the Output Log
+2. Inside the parentheses of `sample::with_classes!();` at the end of the same file, add `Spinner` and save (`sample::with_classes!(Spinner);`). `Molt: reloaded in ... ms` appears at the bottom right. If the build fails, `build failed, the previous code keeps running` appears, and the location is shown on the `cargo:` line in the Output Log
 3. Place `Spinner` in the level and start PIE. The cube rotates
 4. While PIE is running, change the `rot.yaw += ...` expression or the initial value of `speed`, and save. The behavior changes without stopping
 
 ## 3. Building UI
 
-The look of the UI is built in WBP, and Rust looks up widgets by name and fills them in. UnrealRuster only decides two things: the parent class, and the widget names and types. Position, size, color, font, images, and decoration widgets can be freely changed in WBP. What happens when pressed, how things are counted, and the text shown on screen are on the Rust side
+The look of the UI is built in WBP, and Rust looks up widgets by name and fills them in. Molt only decides two things: the parent class, and the widget names and types. Position, size, color, font, images, and decoration widgets can be freely changed in WBP. What happens when pressed, how things are counted, and the text shown on screen are on the Rust side
 
-The example is the UI Playground (`/UnrealRuster/UIPlayground/WBP_Playground`, Rust is `Ruster/sample/src/playground.rs`)
+The example is the UI Playground (`/Molt/UIPlayground/WBP_Playground`, Rust is `Molt/sample/src/playground.rs`)
 
 ### Screens and widgets
 
@@ -232,10 +232,10 @@ The example is the UI Playground (`/UnrealRuster/UIPlayground/WBP_Playground`, R
 
 ### WBP settings
 
-- Before opening, the Output Log should show `LogRuster: loaded at startup`. If `the shared wasm could not be loaded` appears, do not save the WBP when you open it (you will lose the parent class)
+- Before opening, the Output Log should show `LogMolt: loaded at startup`. If `the shared wasm could not be loaded` appears, do not save the WBP when you open it (you will lose the parent class)
 - Keep the Parent class as `Playground`. If it differs, Rust does nothing
 - WBP has no settings for binding events. Rust finds widgets by name and binds them, so the Events and Graph in Details can stay empty
-- After editing, press Compile. Missing widgets or type mismatches appear as errors starting with `Ruster:`
+- After editing, press Compile. Missing widgets or type mismatches appear as errors starting with `Molt:`
 - The item names in this section are the names shown in the English editor. They have not been checked against the actual screen in this version
 
 ### What you can change and what to keep
@@ -260,7 +260,7 @@ After editing, check by touching the items in the order of the [UI Playground](#
 
 | What happens | Cause | Fix |
 |---|---|---|
-| Compile error `Ruster: ...` | A required widget's name or type is wrong, or it was deleted | Match names and types to the table above |
+| Compile error `Molt: ...` | A required widget's name or type is wrong, or it was deleted | Match names and types to the table above |
 | Pressing a button adds no row | Decoration placed on top is receiving the mouse | Set the decoration's Visibility to Not Hit-Testable |
 | Card cannot be grabbed | Another widget overlaps `Card` | Fix the stacking order |
 | Releasing onto the drop zone gives `drag cancelled` | `DropZone` is hidden under another widget, or the release point is outside the drop zone | Fix the stacking order and position |
@@ -285,7 +285,7 @@ uclass! {
 - The Rust `score_text` and the WBP widget named `ScoreText` are a pair. The type must be the written class or its child
 - If a widget is missing from WBP, it is an error. Only widgets written as `Option<T>` may be absent. If the type differs, both are errors
 - Types you can write are the UMG classes in `ue.rs`, and UserWidgets made with `uclass!` (a Rust UserWidget can be placed inside a WBP as a widget)
-- Checking happens when the WBP compiles (compile error), and when the wasm is swapped (it checks the loaded WBPs and logs an Error to LogRuster). Packaged builds do not check
+- Checking happens when the WBP compiles (compile error), and when the wasm is swapped (it checks the loaded WBPs and logs an Error to LogMolt). Packaged builds do not check
 - Calling a function on a handle to a missing widget does nothing and logs nothing
 
 ### Making your own WBP
@@ -355,7 +355,7 @@ Animations are made on the WBP Designer timeline, and Rust only sends a cue by n
 self.play_animation_named("Clear");     // Name given in the WBP. Plays once from the start
 ```
 
-- Returns true if playback is accepted. Returns false if there is no animation with that name, and `play_animation_named: no animation named ...` appears in LogRuster (use it only for animations that always exist)
+- Returns true if playback is accepted. Returns false if there is no animation with that name, and `play_animation_named: no animation named ...` appears in LogMolt (use it only for animations that always exist)
 - For optional animations (effects that play if present), write `if let Some(anim) = self.animation("Deal") { self.queue_play_animation_forward(anim, 1.0, false); }`. No Error appears if it is missing
 - Playback starts on the next frame. There is no end notification, so if you need to continue afterward, call `set_timer` for the animation's length in seconds
 - To stop, rewind, or change speed, get the object with `self.animation("Clear")` and pass it to `stop_animation`, `reverse_animation`, `set_playback_speed`, `is_animation_playing`, etc. in `ue.rs`
@@ -412,7 +412,7 @@ The flow when "Click me" in UI Playground is pressed. Rust reads and writes the 
 
 - From UE's side, each Rust fn is a real UE function. BP, timers, and delegates call them without knowing the other side is Rust.
 - Wasm swaps and one step of async happen at the start of a frame. A swap never happens in the middle of a Rust function.
-- Handles are not raw pointers. Calling with the handle of a destroyed object does not crash. It returns false / None / 0, and the reason appears in LogRuster. If received as `Option<T>`, a destroyed object becomes None.
+- Handles are not raw pointers. Calling with the handle of a destroyed object does not crash. It returns false / None / 0, and the reason appears in LogMolt. If received as `Option<T>`, a destroyed object becomes None.
 - To reinterpret a type, check it first: `obj.cast::<T>()` goes to a `uclass!` type, and `obj.cast_ue::<T>()` goes to a UE class. To pass "nothing", use `Object::NULL`.
 
 Mapping to UE types (the same for props, fn arguments and return values, and wrappers of UE functions)
@@ -430,20 +430,20 @@ Mapping to UE types (the same for props, fn arguments and return values, and wra
 | `Vec<T>` | TArray, TSet (TSet order is the order inside UE) |
 | `HashMap<K, V>` | TMap (keys are integers, bool, strings, and handles only) |
 
-The type must match the UE-side property type. Mismatched calls and bindings are not performed; the reason is output to LogRuster.
+The type must match the UE-side property type. Mismatched calls and bindings are not performed; the reason is output to LogMolt.
 
 ### Defining classes
 
 For a writing example, see [Your first class](#your-first-class).
 
-- One `uclass!` becomes one UE class. The path is `/Script/RusterGame.<type name>`. The UE-side name is PascalCase (`set_speed_from_bp` -> `SetSpeedFromBp`).
-- Classes are listed in `sample::with_classes!(...)` in `game/src/lib.rs`. A class that is not listed does not appear in UE (no error is shown). When you remove the sample, replace this line with `ruster::module!(...)`. Write only one of them in the wasm.
+- One `uclass!` becomes one UE class. The path is `/Script/MoltGame.<type name>`. The UE-side name is PascalCase (`set_speed_from_bp` -> `SetSpeedFromBp`).
+- Classes are listed in `sample::with_classes!(...)` in `game/src/lib.rs`. A class that is not listed does not appear in UE (no error is shown). When you remove the sample, replace this line with `molt::module!(...)`. Write only one of them in the wasm.
 - Type names must not overlap within the wasm (the same name from another module also overlaps). If you use the sample's names (Card, Wall, etc.), the sample assets make that class their parent.
 - Within one class, you cannot write props or fns that become the same name in UE (`set_speed` and `set__speed`, `tick` and `Tick`. UE names are case-insensitive).
-- A wasm that hits either of the two cases above is not loaded, and the previous version keeps running. LogRuster shows `shape could not be read: ...` with the overlapping names.
+- A wasm that hits either of the two cases above is not loaded, and the previous version keeps running. LogMolt shows `shape could not be read: ...` with the overlapping names.
 - props are written as `name: type = initial value;`. Read with `self.name().get()`, write with `self.name().set(v)`. They are real UE properties: they can be edited in the Details panel, are visible from BP, and are saved in levels, assets, and saves. They do not appear in the BP right-click menu. In a BP whose parent is a Rust class, they appear in the variable list via My Blueprint's gear > Show Inherited Variables, and Get and Set can be dragged in. To read and write from other BPs, write fns that read and write them.
 - While a handle is stored in a prop, the object it points to is not removed by GC.
-- A prop with the same name as a parent class prop is not created, and LogRuster shows `hides a property of the parent class`.
+- A prop with the same name as a parent class prop is not created, and LogMolt shows `hides a property of the parent class`.
 - fns are written as `name(arg: type, ...) -> return type;`. There is one return value. Arguments returned by reference and enum arguments cannot be written. Arguments total up to 32 slots (`Vec3` and `Rot` take 3, `Color` takes 4, others take 1).
 
 fns written with the names and shapes below are called from UE events. Others become functions that UE can call (BP nodes, timers, delegates). They appear in the BP right-click menu and are added or removed as soon as you save. A fn with the same name as a function of the UE parent class is called from that parent function's entry.
@@ -455,7 +455,7 @@ fns written with the names and shapes below are called from UE events. Others be
 | `UserWidget` | `build_widget()`, `construct()`, `tick(dt: f32)`, and the three drag and drop functions |
 
 - If the name or shape differs from the table, it becomes a plain function and is not called by events (no error is shown).
-- A fn with the same name as a UE parent class function (same when spelled in UE form) but a different shape is not made a UE-callable function, and LogRuster shows `has the same name as the UE function ... Rename it`.
+- A fn with the same name as a UE parent class function (same when spelled in UE form) but a different shape is not made a UE-callable function, and LogMolt shows `has the same name as the UE function ... Rename it`.
 
 ### Inheritance
 
@@ -474,7 +474,7 @@ There are two directions.
 - To also run the parent's Rust functions, call the parent function from the child function. The parent is written before the child in the class list.
 - A WBP whose parent is a Rust class loses its parent if you change that class's name or remove it from the list. Do not save in that state.
 - For BP instances whose parent is a Rust class: a change in shape (adding or removing props or fns) resets the values set on the BP's variables during play back to their defaults. Rust props remain. Put values that must persist across swaps in props.
-- A Rust class with a WBP as its parent cannot be made (the WBP's widgets would not appear). LogRuster shows `parent ... cannot be used: reason`, and only that class is not made. Use the reverse form, "WBP with a Rust class as parent."
+- A Rust class with a WBP as its parent cannot be made (the WBP's widgets would not appear). LogMolt shows `parent ... cannot be used: reason`, and only that class is not made. Use the reverse form, "WBP with a Rust class as parent."
 
 Making an existing BP the parent
 
@@ -488,17 +488,17 @@ uclass! {
 }
 ```
 
-- The parent BP must be made with RST_Actor or RST_Pawn as its parent. Other RST_* are not supported. A WBP with a Rust class as parent is a different form, as described in [Building UI](#3-building-ui). For a regular existing BP with a plain Actor parent, first change the BP's parent class to RST_Actor.
-- The second argument (`Actor`) is the ruster type that the BP inherits. The path is the BP asset's path ([Writing paths](#writing-paths)).
+- The parent BP must be made with MLT_Actor or MLT_Pawn as its parent. Other MLT_* are not supported. A WBP with a Rust class as parent is a different form, as described in [Building UI](#3-building-ui). For a regular existing BP with a plain Actor parent, first change the BP's parent class to MLT_Actor.
+- The second argument (`Actor`) is the molt type that the BP inherits. The path is the BP asset's path ([Writing paths](#writing-paths)).
 - What you create is a new child class of the BP (`Brute`). The BP itself does not change. Place or spawn `Brute` where Rust processing is needed. Only `Brute` is written in the class list.
 - Read and write BP variables with `ue_prop!(self, "<BP class path>", "variable name", type)`.
 - When the parent BP is recompiled, the Rust class is recreated and the placed objects are placed again.
-- If the path has no BP, or the BP does not inherit RST_*, the Rust class is not created, and LogRuster shows `parent ... cannot be used: reason`.
+- If the path has no BP, or the BP does not inherit MLT_*, the Rust class is not created, and LogMolt shows `parent ... cannot be used: reason`.
 - There is no way from Rust to call functions and custom events that the BP itself has made.
 
 ### Calling UE functions
 
-You can call UE functions exposed to BP as Rust functions (`Ruster/ruster/src/ue.rs`. Do not edit by hand).
+You can call UE functions exposed to BP as Rust functions (`Molt/molt/src/ue.rs`. Do not edit by hand).
 
 ```rust
 let (found, hit) = KismetSystemLibrary::line_trace_single(*self, start, end, 0, false, &ignore, 0, false, Color::WHITE, Color::WHITE, 0.0);
@@ -508,9 +508,9 @@ ue_prop!(player, "/Script/Engine.PlayerController", "bShowMouseCursor", bool).se
 - Names are snake_case. A leading `K2_` is dropped. Strings are `&str`, arrays are `&[T]`, structs are `&T`, and enums are passed as `i32`.
 - Arguments returned by reference are included in the return value (the return value, then the reference-returned arguments, in order). A function with no return value returns a bool for whether it could be called.
 - For settings that can only be reached through a property, with no function, use `ue_prop!`. The class path can differ per call, such as a path received as an argument.
-- Functions that take soft references, interfaces, or delegates as arguments are not generated. The reason is in `Ruster/ruster/ue_skipped.txt`.
+- Functions that take soft references, interfaces, or delegates as arguments are not generated. The reason is in `Molt/molt/ue_skipped.txt`.
 - Callable classes are those in the Binding Classes project setting. The default `*` covers all classes from the engine, enabled plugins, and game modules that also exist in the packaged build (editor-only classes are excluded).
-- After you add a UCLASS to your C++, add a plugin, or upgrade the engine, run `rst.GenBindings` in the console before saving the `.rs`. No C++ build is needed. Only right after `ue.rs` changes does cargo take 1 to 2 minutes, once.
+- After you add a UCLASS to your C++, add a plugin, or upgrade the engine, run `molt.GenBindings` in the console before saving the `.rs`. No C++ build is needed. Only right after `ue.rs` changes does cargo take 1 to 2 minutes, once.
 - To narrow the list, remove `*` and list entries in the form `/Script/Engine.KismetMathLibrary`.
 
 Entry points for creating and finding
@@ -524,7 +524,7 @@ Entry points for creating and finding
 | `load::<T>("path")` / `exists("path")` | Loads (None and one Error line if missing) / checks existence only, without loading |
 | `class_of::<T>()` | The `uclass!` class itself. Pass it to functions that take TSubclassOf |
 
-`ctx` decides which world is used. Your own (`*self`) is fine. If it cannot be created, None is returned and the reason appears in LogRuster.
+`ctx` decides which world is used. Your own (`*self`) is fine. If it cannot be created, None is returned and the reason appears in LogMolt.
 
 #### Writing paths
 
@@ -544,22 +544,22 @@ Assets and Blueprint classes are written by the location and name they have in t
 Functions in `ue.rs` go through reflection, so they cost about twice as much as the dedicated entry point (about 70 ns per call in the packaged build, not counting the function body). Call functions that run many times per tick, and C++ functions not exposed to BP, directly through the dedicated entry point. Write the same name and type on the C++ and Rust sides, one line each.
 
 ```cpp
-// .cpp of the game module. Add RusterCore to the Build.cs dependencies
-#include "RST_Host.h"
-RST_HOST(my_speed, [](const AActor* Actor) -> double { return Actor->GetVelocity().Size(); });
+// .cpp of the game module. Add MoltCore to the Build.cs dependencies
+#include "MLT_Host.h"
+MLT_HOST(my_speed, [](const AActor* Actor) -> double { return Actor->GetVelocity().Size(); });
 ```
 
 ```rust
-ruster::host! { fn my_speed(actor: Actor) -> f64; }
+molt::host! { fn my_speed(actor: Actor) -> f64; }
 
 let speed = my_speed(*self).unwrap_or(0.0);
 ```
 
 - Types are bool, i32, i64, f32, f64, `Vec3` (FVector), `Rot` (FRotator), `String` (FString), and handle types (pointers to UObject subclasses).
 - The return value is `Option`. If an argument object was destroyed or the type is wrong, None is returned without calling C++. An entry with no return value returns a bool for whether it could be called.
-- A wasm whose name and types do not match the C++ is not loaded, and the previous version keeps running. LogRuster shows both types.
+- A wasm whose name and types do not match the C++ is not loaded, and the previous version keeps running. LogMolt shows both types.
 - When you add or change a C++ entry, close the editor and build the C++. The Rust side is swapped on save as before.
-- C++ lambdas may capture nothing. Names beginning with `rst_` are used by the plugin.
+- C++ lambdas may capture nothing. Names beginning with `molt_` are used by the plugin.
 - Frequently used ones are already provided by the plugin: Actor's `location`, `set_location`, `rotation`, `set_rotation`, `set_location_rotation`, `add_offset`, `forward`, `right`, `up`, and `velocity`, and SceneComponent's `location` and `set_location`.
 
 ### Timers and delegates
@@ -571,8 +571,8 @@ shape.bind("OnComponentBeginOverlap", *self, "on_touch");     // delegate name, 
 ```
 
 - Both bind by function name, so they remain when the wasm is swapped. The return value is whether the binding succeeded.
-- A timer calls a function in its own fns that takes no arguments and returns nothing. If there is none, the timer is not set, false is returned, and LogRuster shows `set_timer failed ...`. Setting a timer on the same function again replaces the previous one.
-- A delegate calls a function in fns whose arguments match the delegate's in order and type. If they do not match, it is not bound, and LogRuster shows `bind failed: delegate -> function: reason`.
+- A timer calls a function in its own fns that takes no arguments and returns nothing. If there is none, the timer is not set, false is returned, and LogMolt shows `set_timer failed ...`. Setting a timer on the same function again replaces the previous one.
+- A delegate calls a function in fns whose arguments match the delegate's in order and type. If they do not match, it is not bound, and LogMolt shows `bind failed: delegate -> function: reason`.
 - Binding the same pair twice still calls the function only once.
 - Delegates with enum or uint8 arguments cannot be bound.
 - There is no way to unbind a bound delegate. It unbinds when the other side or the receiver is destroyed. To pause in the meantime, check a flag in props at the top of the receiving function and return. For a button, `set_is_enabled(false)` makes it impossible to press.
@@ -634,32 +634,32 @@ spawn_task(*self, async move {
 
 | Macro | What it does |
 |---|---|
-| `log!` / `warn!` / `error!` | Writes one line to LogRuster. The location (file:line) is added. |
+| `log!` / `warn!` / `error!` | Writes one line to LogMolt. The location (file:line) is added. |
 | `watch!(obj, "name", value)` | Keeps showing it on a fixed line on screen. After you stop calling it, it stays gray for 5 seconds, then disappears. It does not disappear while play is paused. |
 | `watch!(expr)` | Same. The name becomes the text of the expression and the location (file:line). |
 | `changed!(obj, "name", value)` | Writes to the log only when the value changes. |
 | `trace!(expr)` | Writes "expr = value" to the log and returns the value as is. |
 
-Profiling: in the console, `rst.Profile 1` (turn off with `0`). For each function it shows the time spent in Rust and the time spent in UE functions called from Rust. `rst.Profile dump` writes the table to the log and to CSV in `Saved/Profiling/Ruster`. With the launch argument `-RstProfile`, the table is written at exit (same in packaged builds. The Shipping CSV goes to `%LOCALAPPDATA%\<project name>\Saved\Profiling\Ruster`). To time part of a function, use `ruster::scope!("name");` (do not put it in an inner loop that runs tens of thousands of times).
+Profiling: in the console, `molt.Profile 1` (turn off with `0`). For each function it shows the time spent in Rust and the time spent in UE functions called from Rust. `molt.Profile dump` writes the table to the log and to CSV in `Saved/Profiling/Molt`. With the launch argument `-MltProfile`, the table is written at exit (same in packaged builds. The Shipping CSV goes to `%LOCALAPPDATA%\<project name>\Saved\Profiling\Molt`). To time part of a function, use `molt::scope!("name");` (do not put it in an inner loop that runs tens of thousands of times).
 
-Running `cargo test` in the `Ruster` folder tests the game logic without UE. Since it compiles all of ruster, the first run right after `ue.rs` changes takes 1 to 2 minutes. Rules that do not touch UE (calculation, judgment, surface data) can be split into a separate crate that does not depend on ruster, and run with `cargo test -p name` to skip the wait.
+Running `cargo test` in the `Molt` folder tests the game logic without UE. Since it compiles all of molt, the first run right after `ue.rs` changes takes 1 to 2 minutes. Rules that do not touch UE (calculation, judgment, surface data) can be split into a separate crate that does not depend on molt, and run with `cargo test -p name` to skip the wait.
 
 ### Breakpoints
 
 | Operation | What it does |
 |---|---|
-| `rst.Break playground.rs:259` | Stops on that line. The path can be just the tail. If the line has no code, it is placed on the first line with code within the next 10 lines. |
-| `rst.Break game/src/lib.rs:32` | Each crate has a `lib.rs` (game, sample, ruster). If the name matches several, it is placed in the package that becomes wasm (default: game), and the other candidates are written to the log. To place it in another crate, write the folder too, like `sample/src/lib.rs:32`. |
-| `rst.Break` | Shows the placed lines and whether each one was placed. |
-| `rst.Break.Clear [file:line]` | Removes a breakpoint. If nothing is written, removes all. Placed lines are kept in per-user settings and placed again on the next launch (until removed). |
+| `molt.Break playground.rs:259` | Stops on that line. The path can be just the tail. If the line has no code, it is placed on the first line with code within the next 10 lines. |
+| `molt.Break game/src/lib.rs:32` | Each crate has a `lib.rs` (game, sample, molt). If the name matches several, it is placed in the package that becomes wasm (default: game), and the other candidates are written to the log. To place it in another crate, write the folder too, like `sample/src/lib.rs:32`. |
+| `molt.Break` | Shows the placed lines and whether each one was placed. |
+| `molt.Break.Clear [file:line]` | Removes a breakpoint. If nothing is written, removes all. Placed lines are kept in per-user settings and placed again on the next launch (until removed). |
 | Continue (F5), Resume on the toolbar, Skip | Continue. Runs until the next placed line is reached. |
 | Step Over (F10) | Stops on the next line. Does not stop inside called functions. |
-| Step Into (F11) | Stops on the next line. Also stops inside called functions (the standard library, dependencies, and ruster are skipped). |
+| Step Into (F11) | Stops on the next line. Also stops inside called functions (the standard library, dependencies, and molt are skipped). |
 | Step Out (Shift+F11) | Exits the current function and stops in the caller. |
 | Stop on the toolbar, Esc in the PIE window, closing the window | Runs without stopping and ends PIE. |
 
 - It only stops inside PIE. When it stops, PIE pauses, and a line appears in the Output Log and in the notification at the bottom right. Clicking the notification line opens that .rs in the IDE.
-- When it stops, the "Rust Debugger" tab opens. (It can also be opened from Window > Developer Tools > Debug, even without stopping.) Top left is the call stack. Selecting a row shows its variables, and double-clicking opens the .rs. Rows in the standard library, dependencies, and ruster are collapsed into one [external code] line. Bottom left is the list of placed breakpoints. Lines that could not be placed are shown in warning color, with the reason overlaid on the line. × removes one. Type `file:line` in the field above and press Enter to add one. Right is the variable tree (name, value, type). The call stack and variables also appear in the Output Log.
+- When it stops, the "Rust Debugger" tab opens. (It can also be opened from Window > Developer Tools > Debug, even without stopping.) Top left is the call stack. Selecting a row shows its variables, and double-clicking opens the .rs. Rows in the standard library, dependencies, and molt are collapsed into one [external code] line. Bottom left is the list of placed breakpoints. Lines that could not be placed are shown in warning color, with the reason overlaid on the line. × removes one. Type `file:line` in the field above and press Enter to add one. Right is the variable tree (name, value, type). The call stack and variables also appear in the Output Log.
 - How values appear: String and &str as "text". Vec and &[T] as [length] and elements (first 64). Option, Result, and enum as Some(5) and None. Tuples as (3, 2.5). UE objects (Actor, UserWidget, uclass! classes) as the object name. Expanding them shows the props added in Rust and BP.
 - In a caller's frame, variables held in wasm locals cannot be read (only items in linear memory are shown). Values that cannot be read show the reason in <>.
 - If a Rust call ends during a step, stop stepping and continue. It will not stop in an unrelated process in the next frame.
@@ -668,16 +668,16 @@ Running `cargo test` in the `Ruster` folder tests the game logic without UE. Sin
 - It does not stop during a live instance replacement (a swap with a changed shape, or a BP compile). The replacement calls `begin_play` on the new instances again, so breakpoints placed there are passed through only at that time.
 - While stopped, operations that end PIE on the spot (opening a level, new level, loading a layout) are not performed. No confirmation window appears; it shows in the notification at the bottom right. Continue or Stop first, then try again.
 - A breakpoint that cannot be placed is not reported as "placed." The reason is shown instead. Examples: it is still the shared wasm the editor uses (the line table is stripped; building in this editor makes it placeable), the .rs was saved after the wasm build, or the file is not in the wasm. Placement is redone each time the wasm is swapped.
-- The line table and variable info come from `debug = "full"` and `opt-level = 0` in `[profile.dev]` of `Cargo.toml`. Changing these makes breakpoints unplaceable and variables mostly unreadable. Breakpoints cannot be placed inside ruster (`opt-level = 3`, `debug = false`).
+- The line table and variable info come from `debug = "full"` and `opt-level = 0` in `[profile.dev]` of `Cargo.toml`. Changing these makes breakpoints unplaceable and variables mostly unreadable. Breakpoints cannot be placed inside molt (`opt-level = 3`, `debug = false`).
 - Not available: writing values, evaluating expressions, conditional breakpoints. Contents of HashMap and similar show as the struct.
 
 ### Hot reload
 
-1. Save a `.rs` or `Cargo.toml` in the `Ruster` folder. It starts without touching the editor, even during PIE.
+1. Save a `.rs` or `Cargo.toml` in the `Molt` folder. It starts without touching the editor, even during PIE.
 2. cargo runs. If it passes, the wasm is swapped at the start of the next frame.
-3. Only the wasm that passed the swap is copied to `Ruster/game.wasm`. `LogRuster: reloaded: total ... ms` appears in the Output Log, with a notification at the bottom right.
+3. Only the wasm that passed the swap is copied to `Molt/game.wasm`. `LogMolt: reloaded: total ... ms` appears in the Output Log, with a notification at the bottom right.
 
-To run without waiting for a save, use `rst.Build` in the console. The editor also builds once at startup.
+To run without waiting for a save, use `molt.Build` in the console. The editor also builds once at startup.
 
 When the class parent, props, widgets, or fns (the shape) change:
 
@@ -688,27 +688,27 @@ When the class parent, props, widgets, or fns (the shape) change:
 
 | What happened | What happens |
 |---|---|
-| cargo fails | Nothing is swapped, and the previous behavior continues. The error is in the LogRuster `cargo:` lines and the notification at the bottom right. |
+| cargo fails | Nothing is swapped, and the previous behavior continues. The error is in the LogMolt `cargo:` lines and the notification at the bottom right. |
 | The incoming wasm cannot be read, or its version differs | It is not loaded, and the previous wasm keeps running. |
 | panic, out-of-range read/write, call too long | Stops inside the wasm. UE does not crash. Calls that arrive later in that frame are discarded, and it continues from the next frame. Props written before the stop are kept. |
 
-While a file named `.rst-hold` exists directly under the `Ruster` folder, saving does not auto-build. When it is deleted, one build runs if there was a save during that time. Use this while rewriting many files in a row (for example, when having AI write code).
+While a file named `.molt-hold` exists directly under the `Molt` folder, saving does not auto-build. When it is deleted, one build runs if there was a save during that time. Use this while rewriting many files in a row (for example, when having AI write code).
 
 ### Settings
 
 | Location | Item | Default | Contents |
 |---|---|---|---|
 | Project Settings | Enabled | On | When off, wasm is not read and Rust classes are not created. If a level is opened while it is off, Rust class instances placed in it are removed from the level. Do not save in that state. |
-| | Workspace | `Ruster` | Folder containing Cargo.toml. If there is no Cargo.toml there, the plugin template is copied at startup. If you place Cargo.toml yourself first, nothing is copied, and ruster and sample do not come either. |
+| | Workspace | `Molt` | Folder containing Cargo.toml. If there is no Cargo.toml there, the plugin template is copied at startup. If you place Cargo.toml yourself first, nothing is copied, and molt and sample do not come either. |
 | | Package | `game` | Package to build as wasm. Its name becomes the name of the wasm and the shape file. |
-| | Shared Wasm Dir | `Ruster` | Folder for the wasm shared by everyone. Changing it means it is not included in the package, so do not change it. |
+| | Shared Wasm Dir | `Molt` | Folder for the wasm shared by everyone. Changing it means it is not included in the package, so do not change it. |
 | | Call Time Limit Seconds | 5 | Seconds before a single Rust call is stopped. 0 means no limit. |
 | | Binding Classes | `*` (all classes) | UE classes written to `ue.rs`. Narrowing it makes the first compile, and the compile right after `ue.rs` changes, shorter. |
 | Editor preferences (per person) | Build On Save | On | Auto-build on save |
 | | Build Delay Seconds | 0.1 | Seconds to wait after saves stop |
 | | Build On Startup | On | Build once at startup |
 
-Both are in Plugins > Unreal Ruster. Even with both builds turned off, it runs with the wasm in `Ruster` as is. People who do not have Rust installed use this form (they cannot change the code).
+Both are in Plugins > Molt. Even with both builds turned off, it runs with the wasm in `Molt` as is. People who do not have Rust installed use this form (they cannot change the code).
 
 ### Not supported
 
@@ -716,7 +716,7 @@ Not built:
 
 - Platforms other than Win64, including consoles. (The package is built without JIT, but it is not a target.)
 - Placing it on the engine side (`Engine/Plugins/Marketplace`). Put it in the project's `Plugins`.
-- Rust classes whose parent is a BP derived from something other than RST_Actor or RST_Pawn.
+- Rust classes whose parent is a BP derived from something other than MLT_Actor or MLT_Pawn.
 - Replication and RPC.
 - Map keys of float or struct. Enum arguments in fns, and arguments returned by reference.
 - Delegates with enum or uint8 arguments. No way to unbind a bound delegate.
@@ -733,16 +733,16 @@ Not built:
 
 | Output | When it is made | Location | Under version control |
 |---|---|---|---|
-| `ue.rs`, `ue_skipped.txt` | When `rst.GenBindings` is run. Not run automatically. | `Ruster/ruster` | Yes |
-| cargo output | Saving `.rs` or `Cargo.toml`, editor startup, `rst.Build` | `Ruster/target` | No |
-| Shared wasm, shape file | When a swap passes | `Ruster/game.wasm`, `game.shape` | Yes |
-| Shipping wasm | `rst.BuildRelease`, the start of package cook | `Ruster/game.release.wasm` | Yes |
-| C for the package | Before the C++ build of the package (the uplugin's PreBuildSteps runs `Tools/MakeW2C.py`) | `Intermediate/RusterW2C` | No |
+| `ue.rs`, `ue_skipped.txt` | When `molt.GenBindings` is run. Not run automatically. | `Molt/molt` | Yes |
+| cargo output | Saving `.rs` or `Cargo.toml`, editor startup, `molt.Build` | `Molt/target` | No |
+| Shared wasm, shape file | When a swap passes | `Molt/game.wasm`, `game.shape` | Yes |
+| Shipping wasm | `molt.BuildRelease`, the start of package cook | `Molt/game.release.wasm` | Yes |
+| C for the package | Before the C++ build of the package (the uplugin's PreBuildSteps runs `Tools/MakeW2C.py`) | `Intermediate/MoltW2C` | No |
 | Plugin DLL | Project build | Plugin's `Binaries` | |
 
 - If you change Binding Classes, export and then build (as separate steps).
 - The editor's cargo runs with dev settings (no optimization, line table and variable info included). When copying to the shared wasm, the line table and variable info (`.debug_*`) are stripped. Since it is not optimized, heavy Rust loops run about 13 times slower. For shipping, use `game.release.wasm` built in release.
-- For team use, put the `Ruster` folder under version control. People without Rust can run with that wasm too.
+- For team use, put the `Molt` folder under version control. People without Rust can run with that wasm too.
 
 ### Shape files
 
@@ -750,10 +750,10 @@ A text file (`.shape`) that describes only the shape of Rust classes. Rust class
 
 Do not edit by hand. The editor writes it to match the wasm at startup and whenever a swap passes.
 
-| Order | File read at startup | When it can be read | Log (LogRuster) |
+| Order | File read at startup | When it can be read | Log (LogMolt) |
 |---|---|---|---|
-| 1 | `Ruster/game.wasm` | Classes are created and run | `loaded at startup` |
-| 2 | `Ruster/game.shape` | Only classes are created | Error `the shared wasm could not be loaded (...). The Rust classes were created from ...` |
+| 1 | `Molt/game.wasm` | Classes are created and run | `loaded at startup` |
+| 2 | `Molt/game.shape` | Only classes are created | Error `the shared wasm could not be loaded (...). The Rust classes were created from ...` |
 | 3 | Shipped shape file (`Rust/sample/sample.shape` in the plugin; the shape of the sample classes) | Only sample classes are created. The editor then runs the first build. | Warning `there is no shared wasm yet (...)` |
 | 4 | None of the above | No Rust classes. Do not save levels, BPs, or WBPs that use Rust classes. | Error only when wasm exists but cannot be read |
 
@@ -766,29 +766,29 @@ Do not edit by hand. The editor writes it to match the wasm at startup and whene
 | Breakpoints | Available in PIE | Not available |
 | Widget name contract check | At WBP compile and at swap | Not done |
 | `ue.rs` export and checks | Available | Not available |
-| Log | Appears in LogRuster | Development: appears. Shipping: does not appear. |
+| Log | Appears in LogMolt | Development: appears. Shipping: does not appear. |
 | Launch argument `?game=` | Works | Development: works. Shipping: does not work. |
 | Save location | `Saved/SaveGames` in the project | Development: `Saved` in the staging folder. Shipping: `%LOCALAPPDATA%\<project name>\Saved` |
 | Mesh collision | Not available until mesh compile finishes (first few frames) | Available from the start |
 
-When you want to confirm behavior from outside in Shipping, leave a mark such as a save file instead of logs (Shape Rush's `-RstDemo` does this).
+When you want to confirm behavior from outside in Shipping, leave a mark such as a save file instead of logs (Shape Rush's `-MltDemo` does this).
 
 ### Packaging steps
 
 On top of the usual UE steps, step 1 below is added. Nothing else needs installing (wasm2c is bundled with the plugin, and Python uses the one included with UE).
 
-1. If there are WBPs or BPs loaded by string path, put their folders in Directories to Always Cook. To include the samples, add `/UnrealRuster/ShapeRush`, `/UnrealRuster/UIPlayground`, `/UnrealRuster/ClassGallery`.
+1. If there are WBPs or BPs loaded by string path, put their folders in Directories to Always Cook. To include the samples, add `/Molt/ShapeRush`, `/Molt/UIPlayground`, `/Molt/ClassGallery`.
 2. Package the project.
 
 ```txt
 <Engine>\Engine\Build\BatchFiles\RunUAT.bat BuildCookRun -project=<.uproject> -noP4 -platform=Win64 -clientconfig=Development -build -cook -stage -pak -stagingdirectory=<output folder>
 ```
 
-What happens during the package build. Lines appear in the package output (UAT log) prefixed by `UnrealRuster:` and `wasm2c:`.
+What happens during the package build. Lines appear in the package output (UAT log) prefixed by `Molt:` and `wasm2c:`.
 
-- Before the C++ build, the plugin's PreBuildSteps runs `cargo build --release`, and converts the resulting wasm to C with `wasm2c` (`Intermediate/RusterW2C`). The C++ build compiles that into the EXE.
-- On machines without Rust, and when cargo fails, the `Ruster/game.release.wasm` under version control is converted to C (a Warning appears). If that is missing too, the build stops. `game.release.wasm` is created by `rst.BuildRelease` in the editor console and at the start of cook.
-- In a project without a Rust workspace (`Ruster/Cargo.toml`), nothing is done.
+- Before the C++ build, the plugin's PreBuildSteps runs `cargo build --release`, and converts the resulting wasm to C with `wasm2c` (`Intermediate/MoltW2C`). The C++ build compiles that into the EXE.
+- On machines without Rust, and when cargo fails, the `Molt/game.release.wasm` under version control is converted to C (a Warning appears). If that is missing too, the build stops. `game.release.wasm` is created by `molt.BuildRelease` in the editor console and at the start of cook.
+- In a project without a Rust workspace (`Molt/Cargo.toml`), nothing is done.
 
 When writing Directories to Always Cook directly in `Config/DefaultGame.ini`:
 
@@ -797,7 +797,7 @@ When writing Directories to Always Cook directly in `Config/DefaultGame.ini`:
 +DirectoriesToAlwaysCook=(Path="/Game/UI")
 ```
 
-The screen shown in Shipping is set in `[/Script/EngineSettings.GameMapsSettings]` in `Config/DefaultEngine.ini`. Either write a default GameMode such as `GlobalDefaultGameMode=/Script/RusterGame.PlaygroundMode`, or write in `GameDefaultMap=` a level that has a GameMode Override. To avoid making a level, `GameDefaultMap=/Engine/Maps/Entry.Entry` together with a default GameMode is fine. (Both forms were checked in Shipping.)
+The screen shown in Shipping is set in `[/Script/EngineSettings.GameMapsSettings]` in `Config/DefaultEngine.ini`. Either write a default GameMode such as `GlobalDefaultGameMode=/Script/MoltGame.PlaygroundMode`, or write in `GameDefaultMap=` a level that has a GameMode Override. To avoid making a level, `GameDefaultMap=/Engine/Maps/Entry.Entry` together with a default GameMode is fine. (Both forms were checked in Shipping.)
 
 Before shipping, launch the packaged EXE once and check that the Rust side works.
 
@@ -808,46 +808,46 @@ Before shipping, launch the packaged EXE once and check that the Rust side works
 | Item | How it is included | Location (staging) |
 |---|---|---|
 | wasm (converted to C) and the wasm2c runtime | Built into the game EXE | No file |
-| wabt `LICENSE` | Included automatically | Under `<project name>/Plugins/UnrealRuster/Source/ThirdParty/wabt/` |
+| wabt `LICENSE` | Included automatically | Under `<project name>/Plugins/Molt/Source/ThirdParty/wabt/` |
 | WBP, BP, and levels whose parent is a Rust class | Cooked as normal assets | Inside the pak |
 
 - wasm, shape files, and `wasmtime.dll` are not included in the package (wasmtime is used only in the editor).
-- Whether the Rust side is included can be checked in the Development log with `LogRuster: wasm2c: running the compiled-in wasm`. If it does not appear, check whether the plugin is in `<project>/Plugins`. (It is not included when the plugin folder itself is pointed to with `AdditionalPluginDirectories`. See [Installation](#installation).)
+- Whether the Rust side is included can be checked in the Development log with `LogMolt: wasm2c: running the compiled-in wasm`. If it does not appear, check whether the plugin is in `<project>/Plugins`. (It is not included when the plugin folder itself is pointed to with `AdditionalPluginDirectories`. See [Installation](#installation).)
 - This mechanism works in the project target build. That is why a C++ project is required.
 - For license notices, see "License" in the [README](../README.md).
 
 
 ## Appendix: Troubleshooting
 
-Where to look: `LogRuster` in the Output Log, and the notification at the bottom right. Shipping packages output no logs, so check with Development. To check whether the plugin's rules hold in your environment, run `pwsh Tools/SelfTest.ps1` (run it in the plugin folder).
+Where to look: `LogMolt` in the Output Log, and the notification at the bottom right. Shipping packages output no logs, so check with Development. To check whether the plugin's rules hold in your environment, run `pwsh Tools/SelfTest.ps1` (run it in the plugin folder).
 
 ### Stuck at installation
 
-| What happened | LogRuster line | What to do |
+| What happened | LogMolt line | What to do |
 |---|---|---|
-| `Unreal Ruster: Rust classes are not running` stays at the bottom right | `... the wasm target is not installed. Run: rustup target add wasm32-unknown-unknown` | Run the command shown, then press Build Again in the notification. |
-| `Ruster/game.wasm` is not created | `... cargo could not be started. Install Rust (rustup), ...` | Install Rust and add the target. Add `cargo` to PATH and restart the editor. |
+| `Molt: Rust classes are not running` stays at the bottom right | `... the wasm target is not installed. Run: rustup target add wasm32-unknown-unknown` | Run the command shown, then press Build Again in the notification. |
+| `Molt/game.wasm` is not created | `... cargo could not be started. Install Rust (rustup), ...` | Install Rust and add the target. Add `cargo` to PATH and restart the editor. |
 | Same | `cargo: error...` | Rust compile error. The following `cargo:` lines show the original rustc output (location, code excerpt, help). |
 | Rust does not run in the editor | `wasmtime.dll could not be loaded: ...` | Check that the DLL is in the plugin's `Source/ThirdParty/wasmtime/lib/Win64`. |
-| Package build stops | `UnrealRuster: error: the bundled wasm2c is missing` | Reinstall the plugin (`Source/ThirdParty/wabt` is required). |
-| Same | `UnrealRuster: error: there is no wasm to package` | Install Rust, or run `rst.BuildRelease` on a machine with Rust and put `game.release.wasm` under version control. |
+| Package build stops | `Molt: error: the bundled wasm2c is missing` | Reinstall the plugin (`Source/ThirdParty/wabt` is required). |
+| Same | `Molt: error: there is no wasm to package` | Install Rust, or run `molt.BuildRelease` on a machine with Rust and put `game.release.wasm` under version control. |
 | Project does not open (module missing) | | Build it as a C++ project. |
-| Error at startup | `the shared wasm could not be loaded (...). The Rust classes were created from ...shape` | Classes were created only from the shape file. The contents do not run. Rebuild the wasm (build at editor startup or `rst.Build`). |
+| Error at startup | `the shared wasm could not be loaded (...). The Rust classes were created from ...shape` | Classes were created only from the shape file. The contents do not run. Rebuild the wasm (build at editor startup or `molt.Build`). |
 | Same | `the shared wasm could not be loaded and there is no shape file` | Classes could not be created either. Do not save levels or BPs that use Rust classes. |
 
 ### Edits have no effect
 
 | What happened | Where to look | What to do |
 |---|---|---|
-| Nothing happens on save | `auto build is on hold while .rst-hold exists` | Delete `Ruster/.rst-hold`. |
-| Same | No lines appear | Build On Save in editor preferences. Enabled in Project Settings. Whether the saved file is inside `Ruster`. |
+| Nothing happens on save | `auto build is on hold while .molt-hold exists` | Delete `Molt/.molt-hold`. |
+| Same | No lines appear | Build On Save in editor preferences. Enabled in Project Settings. Whether the saved file is inside `Molt`. |
 | New class does not appear in UE | Adding it to the list alone shows nothing. If you try to create that class with `spawn`, `create_widget`, etc., `... No Rust class with that name is in the wasm` appears. | Add it to the `sample::with_classes!(...)` list. |
 | Swap was rejected | `wasm was rejected, the previous one keeps running: ...` | The reason follows. |
-| Same | `wasm has a different ABI version (wanted N)` | The plugin's C++ and the `Ruster/ruster` version do not match. Match them and rebuild. |
+| Same | `wasm has a different ABI version (wanted N)` | The plugin's C++ and the `Molt/molt` version do not match. Match them and rebuild. |
 
 ### Stops while running
 
-| What happened | LogRuster line | What to do |
+| What happened | LogMolt line | What to do |
 |---|---|---|
 | Rust panicked | `panic: ...` (with location) and `rust stopped and will be restarted next frame` | Fix the place of the panic. |
 | Heavy processing or infinite loop | `rust stopped ...` (time limit) | Fix the loop. For heavy initialization, increase Call Time Limit Seconds. Time spent in UE processing called from Rust (such as `load` of large assets) is also counted. |
@@ -856,11 +856,11 @@ Where to look: `LogRuster` in the Output Log, and the notification at the bottom
 
 ### Calls do nothing
 
-Calling a removed object or a missing function does not crash. The reason is written as one line to LogRuster. Only items whose fix cannot be read from the line are listed.
+Calling a removed object or a missing function does not crash. The reason is written as one line to LogMolt. Only items whose fix cannot be read from the line are listed.
 
-| LogRuster line | Cause |
+| LogMolt line | Cause |
 |---|---|
-| `function was not found: Class::function`, `the Rust wrapper does not match the function ...` | `ue.rs` does not match the current engine. Re-export with `rst.GenBindings`. |
+| `function was not found: Class::function`, `the Rust wrapper does not match the function ...` | `ue.rs` does not match the current engine. Re-export with `molt.GenBindings`. |
 | `object was not found: path` | The `load` path is wrong. Write the location and name as seen in the Content Browser, in the form `/Game/Folder/Name`. For things inside a plugin, use `/PluginName/Folder/Name`. |
 | `set_timer failed (... or it takes arguments)` | The function is not in fns, or it takes arguments or returns a value. Only functions of the form `name();` can be used for timers. |
 | `add_component failed (... or the class is abstract)`, `new_widget failed ...` | A type that cannot be placed as is (an abstract UE class) was passed. Use a child type that can be placed. `new_widget` also appears when a widget of a different type with the same name already exists. |
@@ -869,7 +869,7 @@ Calling a removed object or a missing function does not crash. The reason is wri
 
 | What happened | What to do |
 |---|---|
-| WBP fails to compile, a WBP-path Error appears in LogRuster, and nothing happens when parts are touched | Place parts in the WBP with the names and types written in Rust `widgets`. Make parts that are not required `Option<T>`. |
+| WBP fails to compile, a WBP-path Error appears in LogMolt, and nothing happens when parts are touched | Place parts in the WBP with the names and types written in Rust `widgets`. Make parts that are not required `Option<T>`. |
 | WBP does not appear in the packaged build | Put the WBP loaded by string path into Directories to Always Cook. |
 | Keys do not work | Click the game screen once (UE behavior). |
 | Drag does not start, or nothing happens on release | Check the names and shapes of the fns (see [Writing drag and drop](#writing-drag-and-drop)). No error appears. |

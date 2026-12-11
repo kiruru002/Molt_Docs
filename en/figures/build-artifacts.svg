@@ -26,41 +26,41 @@
 <text x="170.0" y="636.7" text-anchor="middle">プラグインの C++</text>
 <text x="170.0" y="654.3" text-anchor="middle">(Source)</text>
 <rect class="node" x="715.2" y="75.7" width="169.6" height="68.6"/>
-<text x="800.0" y="106.7" text-anchor="middle">ruster/src/ue.rs</text>
+<text x="800.0" y="106.7" text-anchor="middle">molt/src/ue.rs</text>
 <text x="800.0" y="124.3" text-anchor="middle">ue_skipped.txt</text>
 <rect class="node" x="647.0" y="205.7" width="306.0" height="68.6"/>
-<text x="800.0" y="236.7" text-anchor="middle">Ruster/target/…/debug/game.wasm</text>
+<text x="800.0" y="236.7" text-anchor="middle">Molt/target/…/debug/game.wasm</text>
 <text x="800.0" y="254.3" text-anchor="middle">(手元だけ)</text>
 <rect class="node" x="701.6" y="336.9" width="196.8" height="86.2"/>
-<text x="800.0" y="367.9" text-anchor="middle">プロジェクト/Ruster/</text>
+<text x="800.0" y="367.9" text-anchor="middle">プロジェクト/Molt/</text>
 <text x="800.0" y="385.5" text-anchor="middle">game.release.wasm</text>
 <text x="800.0" y="403.1" text-anchor="middle">(版管理に入れる)</text>
 <rect class="node" x="656.2" y="605.7" width="287.6" height="68.6"/>
 <text x="800.0" y="636.7" text-anchor="middle">エディタ用の DLL</text>
-<text x="800.0" y="654.3" text-anchor="middle">RusterVM・RusterCore・RusterEd</text>
+<text x="800.0" y="654.3" text-anchor="middle">MoltVM・MoltCore・MoltEd</text>
 <rect class="node" x="1174.3" y="196.9" width="211.4" height="86.2"/>
-<text x="1280.0" y="227.9" text-anchor="middle">プロジェクト/Ruster/</text>
+<text x="1280.0" y="227.9" text-anchor="middle">プロジェクト/Molt/</text>
 <text x="1280.0" y="245.5" text-anchor="middle">game.wasm・game.shape</text>
 <text x="1280.0" y="263.1" text-anchor="middle">(版管理に入れる)</text>
 <rect class="node" x="1165.1" y="456.9" width="229.8" height="86.2"/>
-<text x="1280.0" y="487.9" text-anchor="middle">Intermediate/RusterW2C/</text>
+<text x="1280.0" y="487.9" text-anchor="middle">Intermediate/MoltW2C/</text>
 <text x="1280.0" y="505.5" text-anchor="middle">C にした wasm</text>
 <text x="1280.0" y="523.1" text-anchor="middle">(手元だけ)</text>
 <rect class="node" x="1166.8" y="614.5" width="226.4" height="51.0"/>
 <text x="1280.0" y="645.5" text-anchor="middle">パッケージのゲームの EXE</text>
 <rect x="431.5" y="99.2" width="137.0" height="21.6" fill="#ffffff"/>
-<text x="500.0" y="115.5" text-anchor="middle">rst.GenBindings</text>
+<text x="500.0" y="115.5" text-anchor="middle">molt.GenBindings</text>
 <rect x="748.7" y="164.2" width="102.6" height="21.6" fill="#ffffff"/>
 <text x="800.0" y="180.5" text-anchor="middle">cargo build</text>
 <rect x="411.3" y="220.4" width="197.4" height="39.2" fill="#ffffff"/>
 <text x="510.0" y="236.7" text-anchor="middle">cargo build</text>
-<text x="510.0" y="254.3" text-anchor="middle">保存・起動時・rst.Build</text>
+<text x="510.0" y="254.3" text-anchor="middle">保存・起動時・molt.Build</text>
 <rect x="987.7" y="220.4" width="152.0" height="39.2" fill="#ffffff"/>
 <text x="1063.7" y="236.7" text-anchor="middle">読めて動いた物だけ</text>
 <text x="1063.7" y="254.3" text-anchor="middle">行の表を外して写す</text>
 <rect x="409.2" y="360.4" width="241.6" height="39.2" fill="#ffffff"/>
 <text x="530.0" y="376.7" text-anchor="middle">cargo build --release</text>
-<text x="530.0" y="394.3" text-anchor="middle">rst.BuildRelease・クックの頭</text>
+<text x="530.0" y="394.3" text-anchor="middle">molt.BuildRelease・クックの頭</text>
 <rect x="663.3" y="480.4" width="273.4" height="39.2" fill="#ffffff"/>
 <text x="800.0" y="496.7" text-anchor="middle">cargo build --release と wasm2c</text>
 <text x="800.0" y="514.3" text-anchor="middle">パッケージのビルドの前</text>
