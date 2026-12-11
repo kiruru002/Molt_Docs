@@ -829,6 +829,7 @@ Where to look: `LogMolt` in the Output Log, and the notification at the bottom r
 | `Molt/game.wasm` is not created | `... cargo could not be started. Install Rust (rustup), ...` | Install Rust and add the target. Add `cargo` to PATH and restart the editor. |
 | Same | `cargo: error...` | Rust compile error. The following `cargo:` lines show the original rustc output (location, code excerpt, help). |
 | Rust does not run in the editor | `wasmtime.dll could not be loaded: ...` | Check that the DLL is in the plugin's `Source/ThirdParty/wasmtime/lib/Win64`. |
+| The `target` folder in the Rust folder has grown large | - | It only holds files the build can make again, so you can delete the whole folder (same as `cargo clean`). The first build after that takes a few minutes. |
 | Package build stops | `Molt: error: the bundled wasm2c is missing` | Reinstall the plugin (`Source/ThirdParty/wabt` is required). |
 | Same | `Molt: error: there is no wasm to package` | Install Rust, or run `molt.BuildRelease` on a machine with Rust and put `game.release.wasm` under version control. |
 | Project does not open (module missing) | | Build it as a C++ project. |

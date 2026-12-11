@@ -830,6 +830,7 @@ Shipping で出す画面は、`Config/DefaultEngine.ini` の `[/Script/EngineSet
 | `Molt/game.wasm` ができない | `... cargo could not be started. Install Rust (rustup), ...` | Rust を入れ、ターゲットを足す。`cargo` に PATH を通してエディタを開き直す |
 | 同上 | `cargo: error...` | Rust のコンパイルエラー。続く `cargo:` の行に、rustc の元の形(場所・コードの抜粋・help)が出る |
 | エディタで Rust が動かない | `wasmtime.dll could not be loaded: ...` | プラグインの `Source/ThirdParty/wasmtime/lib/Win64` に DLL があるかを見る |
+| Rust のフォルダーの `target` が大きくなった | - | 中はビルドで作り直せる物だけなので、フォルダーごと消してよい(`cargo clean` と同じ)。消した後の最初のビルドは数分かかる |
 | パッケージのビルドが止まる | `Molt: error: the bundled wasm2c is missing` | プラグインを入れ直す(`Source/ThirdParty/wabt` が要る) |
 | 同上 | `Molt: error: there is no wasm to package` | Rust を入れるか、Rust のある機械で `molt.BuildRelease` を流して `game.release.wasm` を版管理に入れる |
 | プロジェクトが開けない(モジュールが無い) | | C++ プロジェクトとしてビルドする |
