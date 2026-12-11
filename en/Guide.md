@@ -16,7 +16,7 @@ Write UE gameplay classes in Rust, compile them to WebAssembly (wasm), and swap 
 | Real UE classes | Can be placed in a level, used as the parent of a Blueprint and a WBP, and edited in the Details panel |
 | Can be shipped | Packaging converts the wasm to C and embeds it in the EXE (wasm2c). No machine code is generated at runtime. Works in Development and Shipping packaged builds (Win64) |
 | Kept separate | Rust code goes into one plugin wasm and does not mix into the project's C++ |
-| Self-contained | The Rust side does not depend on external crates. The only bundled third-party item is Wasmtime (used in the editor). Packaged builds include the wabt wasm2c runtime (wasm2c is bundled with the plugin) |
+| Self-contained | The Rust side does not depend on external crates. The only bundled third-party item is Wasmtime (used in the editor). Packaged builds include the wabt wasm2c runtime (wasm2c is built from the bundled wabt source) |
 | Easy to check | Automatic checks that go through the real host (`Tools/SelfTest.ps1`), plus per-function timing |
 
 The target is UE 5.9 (checked with the installed 5.9.0), Win64, and C++ projects. Install Rust with rustup, and run `rustup target add wasm32-unknown-unknown`
@@ -775,7 +775,7 @@ When you want to confirm behavior from outside in Shipping, leave a mark such as
 
 ### Packaging steps
 
-On top of the usual UE steps, step 1 below is added. Nothing else needs installing (wasm2c is bundled with the plugin, and Python uses the one included with UE).
+On top of the usual UE steps, step 1 below is added. Nothing else needs installing (wasm2c is built from the bundled wabt source with MSVC on the first package build, which takes about a minute, and Python uses the one included with UE).
 
 1. If there are WBPs or BPs loaded by string path, put their folders in Directories to Always Cook. To include the samples, add `/Molt/ShapeRush`, `/Molt/UIPlayground`, `/Molt/ClassGallery`.
 2. Package the project.
