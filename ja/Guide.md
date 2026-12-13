@@ -454,6 +454,7 @@ fns に下の名前と形で書いた関数は、UE のイベントから呼ば�
 | Actor か ActorComponent の子(Pawn・Character・GameModeBase・StaticMeshActor など) | `begin_play()`、`tick(dt: f32)`、`end_play()` |
 | `Hud` の子 | 上の 3 つと `draw_hud()`。キャンバスへの描画(`draw_text` など)は `draw_hud` の中でだけ効く |
 | `UserWidget` | `build_widget()`、`construct()`、`tick(dt: f32)`、ドラッグ&ドロップの 3 つ |
+| `GameInstanceSubsystem`・`WorldSubsystem`・`LocalPlayerSubsystem`・`EngineSubsystem` | `initialize()`、`deinitialize()`。GameInstance と World の物は `tick(dt: f32)`、World の物は `world_begin_play()` も([Subsystem とコマンド](#subsystem-とコマンド)) |
 
 - 名前か形が表と違うと、ただの関数になり、イベントでは呼ばれない(エラーは出ない)
 - `begin_play` などは、親の BP のイベント(ReceiveBeginPlay など)を上書きして受ける。表に無い BP のイベントも、UE の名前をスネークケースにした fns で受けられる(`receive_actor_begin_overlap(other: Option<Actor>)`)。自作の C++ のクラスに `BlueprintImplementableEvent` を足せば、それも受けられる
@@ -580,6 +581,38 @@ shape.bind("OnComponentBeginOverlap", *self, "on_touch");     // デリゲート
 - 同じ組を 2 回結んでも、呼ばれるのは 1 回
 - enum・uint8 の引数を持つデリゲートは結べない
 - 結んだデリゲートを外す口は無い(相手か受ける物が消えると外れる)。止めたい間は、受ける関数の頭で props の印を見て戻る。ボタンなら `set_is_enabled(false)` で押せなくできる
+
+### Subsystem とコマンド
+
+```rust
+uclass! {
+    pub ArenaCheats : WorldSubsystem;
+    props {}
+    fns {
+        add_score_cmd(args: Vec<String>);
+    }
+    commands {
+        "sample.AddScore" => add_score_cmd;
+    }
+}
+```
+
+- 親に `GameInstanceSubsystem`・`WorldSubsystem`・`LocalPlayerSubsystem`・`EngineSubsystem` を書くと、UE の Subsystem になる
+- 作られる時: GameInstance と LocalPlayer の物は遊び始め(PIE・ゲーム)。World の物はゲームと PIE の World ごとで、エディタの World には作らない。Engine の物は起動して wasm を読んだ後
+- 実物は `molt::subsystem::<ArenaCheats>(self)` で引く。self の World の物が返り、無ければ None
+- wasm を差し替えても、形が同じクラスは作り直さない(props もそのまま)。形が変わったクラスは古い物を外して新しい物を足す。古い物の `deinitialize` は呼ばれず、新しい物は `initialize` から始まる。遊んでいる途中の World なら `world_begin_play` も呼ばれる
+- wasm から消したクラスの実物は、持ち主が終わるまで(PIE の終わり・エディタを閉じる)残り、何もしない
+- `tick` は書いたクラスだけ回り、ゲームの一時停止の間は止まる
+
+コマンド
+
+- `commands` には、コンソールの名前と fns の関数を並べる。Subsystem の子にだけ書ける(ほかのクラスに書くと登録されず、LogMolt に Error)
+- 関数の形は `fn(self, args: Vec<String>)`。打った名前の後ろの語が、空白で分かれて args に入る。違う形の関数を書くと Rust のコンパイルエラー
+- 打つと、その World の実物が呼ばれる。エディタの Output Log の欄から打っても、PIE が動いていれば PIE の実物に届く。実物が無ければ LogMolt に `there is no ... here` が出て、何もしない
+- 保存して差し替わると登録し直す。名前を変えたら前の名前は消える
+- 別のクラスと同じ名前は、wasm が入らない(`two commands are named ...`)。C++ や BP が先に持つ名前は上書きせず、LogMolt に Error
+- Shipping では登録しない
+- 名前の頭には自分のプロジェクトの物を付ける(見本は `sample.`)
 
 ### ドラッグとドロップの仕様
 
