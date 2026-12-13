@@ -1,10 +1,12 @@
 # C++・Blueprint・Molt の実行時間
 
-Shipping で整数演算を 512 回行う関数は C++ が 1.515 µs、Molt が 1.628 µs、Blueprint が 58.540 µs だった。
+Shipping で整数演算を 512 回行う関数は C++ が 1.515 µs、Molt が 1.611 µs、Blueprint が 58.540 µs だった。
 入力に 1 を足して返すだけの関数では、Blueprint の方が Molt より短かった。
 
 3 方式で計 50 起動、2,250 バッチを測定した。
 各数字は 5 起動の中央値。
+Development と Shipping の Molt は、UE の関数を直接呼び出す版で測り直した値。
+Editor の Molt は直接呼び出しの前の版で測った値で、直接呼び出し版では測っていない。
 
 ## 1 呼び出しあたりの時間（µs）
 
@@ -21,12 +23,14 @@ Molt の dev / release は Rust の設定を表す。
 | Editor | Molt release | 0.617 | 2.117 | 14.797 |
 | Development | C++ | 0.165 | 1.641 | 0.243 |
 | Development | Blueprint | 0.212 | 83.338 | 28.004 |
-| Development | Molt wasm2c | 0.270 | 1.773 | 9.256 |
+| Development | Molt wasm2c | 0.282 | 1.761 | 1.294 |
 | Shipping | C++ | 0.041 | 1.515 | 0.116 |
 | Shipping | Blueprint | 0.072 | 58.540 | 17.607 |
-| Shipping | Molt wasm2c | 0.122 | 1.628 | 6.563 |
+| Shipping | Molt wasm2c | 0.126 | 1.611 | 0.967 |
 
 [Editor CSV](../benchmark/references/Editor.csv) · [Development CSV](../benchmark/references/Development.csv) · [Shipping CSV](../benchmark/references/Shipping.csv)
+
+CSV の `W2C` の行は直接呼び出しの前の Molt の値。
 
 ## 表の行と設定
 
@@ -51,17 +55,17 @@ Molt の dev / release は Rust の設定を表す。
 |---|---:|---:|---:|
 | C++ | 4.04× | 1.08× | 2.10× |
 | Blueprint | 2.94× | 1.42× | 1.59× |
-| Molt wasm2c | 2.21× | 1.09× | 1.41× |
+| Molt wasm2c | 2.25× | 1.09× | 1.34× |
 
 ### 処理の種類で差が変わる
 
-- 短い関数の往復は Shipping で C++ が 0.041 µs、Blueprint が 0.072 µs、Molt が 0.122 µs。
+- 短い関数の往復は Shipping で C++ が 0.041 µs、Blueprint が 0.072 µs、Molt が 0.126 µs。
   呼び出すたびに発生する処理が効く。
-- 整数演算は Shipping で Molt が C++ より約 7.4% 長かった。
-  起動ごとの中央値は C++ が 1.511〜1.532 µs、Molt が 1.626〜1.646 µs。
+- 整数演算は Shipping で Molt が C++ より約 6.3% 長かった。
+  起動ごとの中央値は C++ が 1.511〜1.532 µs、Molt が 1.605〜1.614 µs。
   今回の 5 起動では範囲が重ならなかった。
-- 同じ Actor の位置を 128 回読むと、Molt は C++ の約 56.6 倍の時間を要した。
-  Blueprint に対しては約 37% だった。
+- 同じ Actor の位置を 128 回読むと、Shipping の Molt は C++ の約 8.3 倍の時間を要した。
+  Blueprint に対しては約 5.5% だった。
   座標に変化がない処理なら、ループ外で一度だけ取得できるかが検討点になる。
 - Editor の最初の 2 巡では、複数の実装で後半より長い時間が出た。
   全起動を集計した。
@@ -108,9 +112,9 @@ Molt の dev / release は Rust の設定を表す。
 | Blueprint | BenchCall | 0.212 | 0.210 | 0.212 | 0.213 | 0.213 | 0.3 |
 | Blueprint | BenchMath | 83.358 | 82.936 | 83.069 | 83.489 | 83.338 | 0.2 |
 | Blueprint | BenchRead | 28.004 | 27.908 | 27.965 | 28.059 | 28.055 | 0.2 |
-| Molt wasm2c | BenchCall | 0.270 | 0.268 | 0.277 | 0.270 | 0.269 | 0.3 |
-| Molt wasm2c | BenchMath | 1.770 | 1.769 | 1.798 | 1.773 | 1.773 | 0.1 |
-| Molt wasm2c | BenchRead | 9.261 | 9.154 | 9.599 | 9.256 | 9.203 | 0.6 |
+| Molt wasm2c | BenchCall | 0.284 | 0.280 | 0.282 | 0.279 | 0.283 | 0.6 |
+| Molt wasm2c | BenchMath | 1.765 | 1.761 | 1.761 | 1.761 | 1.763 | 0.0 |
+| Molt wasm2c | BenchRead | 1.294 | 1.289 | 1.294 | 1.292 | 1.294 | 0.0 |
 
 ### Shipping
 
@@ -122,9 +126,12 @@ Molt の dev / release は Rust の設定を表す。
 | Blueprint | BenchCall | 0.073 | 0.069 | 0.069 | 0.073 | 0.072 | 0.7 |
 | Blueprint | BenchMath | 58.625 | 56.848 | 57.171 | 58.569 | 58.540 | 0.1 |
 | Blueprint | BenchRead | 17.607 | 17.261 | 17.238 | 17.615 | 17.612 | 0.0 |
-| Molt wasm2c | BenchCall | 0.122 | 0.121 | 0.126 | 0.122 | 0.122 | 0.2 |
-| Molt wasm2c | BenchMath | 1.629 | 1.626 | 1.646 | 1.628 | 1.627 | 0.1 |
-| Molt wasm2c | BenchRead | 6.584 | 6.531 | 6.754 | 6.557 | 6.563 | 0.3 |
+| Molt wasm2c | BenchCall | 0.126 | 0.126 | 0.125 | 0.126 | 0.124 | 0.5 |
+| Molt wasm2c | BenchMath | 1.614 | 1.612 | 1.608 | 1.611 | 1.605 | 0.1 |
+| Molt wasm2c | BenchRead | 0.967 | 0.967 | 0.963 | 0.969 | 0.965 | 0.2 |
+
+Development と Shipping の Molt の 1〜5 は、直接呼び出し版だけを続けて起動した回の順番。
+C++・Blueprint の巡とは対応しない。
 
 ## どこからどこまで測ったか
 
@@ -143,7 +150,9 @@ C++ は UFUNCTION。
 座標取得にはインライン展開を抑えた関数を使い、Editor 版のオブジェクトファイルで呼び出しが 128 回のループ内に残ることを確認した。
 Blueprint は C++ がシグネチャだけを宣言し、子 BP が標準ノードで加算、乗算、剰余、ForLoop、位置取得、ベクトル分解、整数変換を行う。
 各起動で三つの UFunction が非ネイティブでバイトコードを持つことを検査した。
-Molt は `get_actor_location → molt_call → K2_GetActorLocation` を使用。
+Editor の Molt は `get_actor_location → molt_call → K2_GetActorLocation` を使用。
+Development と Shipping の Molt は、wasm2c が作った型つきの C++ の受け口から `K2_GetActorLocation` を直接呼ぶ。
+`molt_call` の表引きとリフレクションは通らない。
 BenchRead は 128 回分のループと戻り値処理を含む。
 
 ### 条件とばらつき
@@ -162,6 +171,9 @@ BenchRead は 128 回分のループと戻り値処理を含む。
   molt クレートは両方 3。
   配布版はどちらも release wasm を wabt 1.0.38 の wasm2c で変換して組み込んだ。
   Editor の release と変換入力の SHA-256 は一致した。
+- Development と Shipping の Molt は同じ日に、直接呼び出しを入れた版を同じ測定コードと起動条件で各 5 起動測った。
+  C++・Blueprint とは別の回の測定。
+  組み込んだ wasm は Editor の行で測った wasm とは異なる。
 - 起動ごとに 1〜256 の全入力を照合し、各バッチの合計も照合した。
   3 ケースを順送りし、各 3 バッチをウォームアップ、15 バッチを記録した。
   BenchMath と BenchRead は 125 呼び出しずつ 16 分割し、各区間の前に `GInitRunaway()` で BP の累積ループカウンターを初期化した。

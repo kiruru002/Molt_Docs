@@ -1,8 +1,8 @@
 # C++, Blueprint and Molt runtime measurements
 
-In Shipping, a function performing 512 integer updates took 1.515 µs in C++, 1.628 µs in Molt and 58.540 µs in Blueprint. Blueprint took less time than Molt for a function that just returned the input plus one.
+In Shipping, a function performing 512 integer updates took 1.515 µs in C++, 1.611 µs in Molt and 58.540 µs in Blueprint. Blueprint took less time than Molt for a function that just returned the input plus one.
 
-These results cover 50 launches and 2,250 measured batches. Each summary value is the median of five launches.
+These results cover 50 launches and 2,250 measured batches. Each summary value is the median of five launches. Development and Shipping Molt values were remeasured with the version that calls UE functions directly. Editor Molt values come from the version before direct calls; the direct-call version was not measured in Editor.
 
 ## Time per call (µs)
 
@@ -16,12 +16,14 @@ Lower is faster. Editor means Development Editor with `-game`. Development and S
 | Editor | Molt release | 0.617 | 2.117 | 14.797 |
 | Development | C++ | 0.165 | 1.641 | 0.243 |
 | Development | Blueprint | 0.212 | 83.338 | 28.004 |
-| Development | Molt wasm2c | 0.270 | 1.773 | 9.256 |
+| Development | Molt wasm2c | 0.282 | 1.761 | 1.294 |
 | Shipping | C++ | 0.041 | 1.515 | 0.116 |
 | Shipping | Blueprint | 0.072 | 58.540 | 17.607 |
-| Shipping | Molt wasm2c | 0.122 | 1.628 | 6.563 |
+| Shipping | Molt wasm2c | 0.126 | 1.611 | 0.967 |
 
 [Editor CSV](../benchmark/references/Editor.csv) · [Development CSV](../benchmark/references/Development.csv) · [Shipping CSV](../benchmark/references/Shipping.csv)
+
+The `W2C` rows in the CSV files hold Molt values from before direct calls.
 
 ## Which settings each row means
 
@@ -45,13 +47,13 @@ A ratio above 1 means Shipping took less time. Ratios use unrounded medians.
 |---|---:|---:|---:|
 | C++ | 4.04× | 1.08× | 2.10× |
 | Blueprint | 2.94× | 1.42× | 1.59× |
-| Molt wasm2c | 2.21× | 1.09× | 1.41× |
+| Molt wasm2c | 2.25× | 1.09× | 1.34× |
 
 ### The workload matters
 
-- The Shipping round trip took 0.041 µs in C++, 0.072 µs in Blueprint and 0.122 µs in Molt. Dispatch costs matter for small functions.
-- Shipping integer work took about 7.4% longer in Molt than in C++. The five launch medians ranged from 1.511 to 1.532 µs in C++ and 1.626 to 1.646 µs in Molt. These ranges did not overlap.
-- For 128 position reads, Molt took about 56.6 times the C++ time and 37% of the Blueprint time. Where position is constant, consider reading it once before the loop.
+- The Shipping round trip took 0.041 µs in C++, 0.072 µs in Blueprint and 0.126 µs in Molt. Dispatch costs matter for small functions.
+- Shipping integer work took about 6.3% longer in Molt than in C++. The five launch medians ranged from 1.511 to 1.532 µs in C++ and 1.605 to 1.614 µs in Molt. These ranges did not overlap.
+- For 128 position reads in Shipping, Molt took about 8.3 times the C++ time and 5.5% of the Blueprint time. Where position is constant, consider reading it once before the loop.
 - Several Editor cases took longer on the first two passes. All launches were retained. The runtime also changes between Editor and packaged builds, so the difference cannot be attributed solely to the Rust optimization level.
 
 ## Earlier and repeated Editor measurements
@@ -92,9 +94,9 @@ Earlier → current (µs). The earlier three-launch test ran alongside a UE buil
 | Blueprint | BenchCall | 0.212 | 0.210 | 0.212 | 0.213 | 0.213 | 0.3 |
 | Blueprint | BenchMath | 83.358 | 82.936 | 83.069 | 83.489 | 83.338 | 0.2 |
 | Blueprint | BenchRead | 28.004 | 27.908 | 27.965 | 28.059 | 28.055 | 0.2 |
-| Molt wasm2c | BenchCall | 0.270 | 0.268 | 0.277 | 0.270 | 0.269 | 0.3 |
-| Molt wasm2c | BenchMath | 1.770 | 1.769 | 1.798 | 1.773 | 1.773 | 0.1 |
-| Molt wasm2c | BenchRead | 9.261 | 9.154 | 9.599 | 9.256 | 9.203 | 0.6 |
+| Molt wasm2c | BenchCall | 0.284 | 0.280 | 0.282 | 0.279 | 0.283 | 0.6 |
+| Molt wasm2c | BenchMath | 1.765 | 1.761 | 1.761 | 1.761 | 1.763 | 0.0 |
+| Molt wasm2c | BenchRead | 1.294 | 1.289 | 1.294 | 1.292 | 1.294 | 0.0 |
 
 ### Shipping
 
@@ -106,9 +108,11 @@ Earlier → current (µs). The earlier three-launch test ran alongside a UE buil
 | Blueprint | BenchCall | 0.073 | 0.069 | 0.069 | 0.073 | 0.072 | 0.7 |
 | Blueprint | BenchMath | 58.625 | 56.848 | 57.171 | 58.569 | 58.540 | 0.1 |
 | Blueprint | BenchRead | 17.607 | 17.261 | 17.238 | 17.615 | 17.612 | 0.0 |
-| Molt wasm2c | BenchCall | 0.122 | 0.121 | 0.126 | 0.122 | 0.122 | 0.2 |
-| Molt wasm2c | BenchMath | 1.629 | 1.626 | 1.646 | 1.628 | 1.627 | 0.1 |
-| Molt wasm2c | BenchRead | 6.584 | 6.531 | 6.754 | 6.557 | 6.563 | 0.3 |
+| Molt wasm2c | BenchCall | 0.126 | 0.126 | 0.125 | 0.126 | 0.124 | 0.5 |
+| Molt wasm2c | BenchMath | 1.614 | 1.612 | 1.608 | 1.611 | 1.605 | 0.1 |
+| Molt wasm2c | BenchRead | 0.967 | 0.967 | 0.963 | 0.969 | 0.965 | 0.2 |
+
+For Molt in Development and Shipping, columns 1 to 5 are consecutive launches of the direct-call version only. They do not line up with the C++ and Blueprint passes.
 
 ## What one call includes
 
@@ -120,13 +124,14 @@ A C++ driver looks up a UFunction once and invokes it on one Actor via ProcessEv
 | BenchMath | Repeat `x = (x * 251 + 17) % 65521` 512 times, starting at seed | 2,000 | 65,699,240 |
 | BenchRead | Add integer Z (123) to seed 128 times, reading position each time | 2,000 | 31,740,008 |
 
-The native UFUNCTION uses a noinline helper for each position read. Editor object code retained a call inside a 128-iteration loop. The child Blueprint implements the signatures with standard arithmetic, ForLoop, Get Actor Location, Break Vector and truncation nodes. The driver checks that each BP function is non-native with nonempty bytecode. Molt reads via get_actor_location → molt_call → K2_GetActorLocation. BenchRead covers all 128 reads and the loop.
+The native UFUNCTION uses a noinline helper for each position read. Editor object code retained a call inside a 128-iteration loop. The child Blueprint implements the signatures with standard arithmetic, ForLoop, Get Actor Location, Break Vector and truncation nodes. The driver checks that each BP function is non-native with nonempty bytecode. Editor Molt reads via get_actor_location → molt_call → K2_GetActorLocation. Development and Shipping Molt call K2_GetActorLocation directly from a typed C++ entry point generated by wasm2c, skipping the molt_call table lookup and reflection. BenchRead covers all 128 reads and the loop.
 
 ### Setup and variability
 
 - December 13, 2026 JST. Windows 11 Home 10.0.26300, Core i9-13900KF (24 cores, 32 threads), 64 GB, Balanced power plan. Stock UE 5.8.4 CL 58902052, Win64, MSVC 14.44.35226, Windows SDK 10.0.22621.0.
 - /Engine/Maps/Entry, one Actor, `-nullrhi -NoSound -Unattended -NoSplash -NoVSync`, AboveNormal process priority, game-thread mask 0x10 (logical CPU 4). No exclusive core or locked frequency. Measurement began after a separate UE build finished. Another editor was open, so background load could vary.
 - Editor means Development Editor with -game. Molt 0.2.0 uses Wasmtime 51.0.0 defaults, Rust 1.95.0, wasm32-unknown-unknown. Game code uses opt-level 0 for dev and 3 with thin LTO for release. The molt crate uses 3 in both. Both packaged builds embed the same release wasm converted by wabt 1.0.38 wasm2c. Its input matched the Editor release wasm by SHA-256.
+- Development and Shipping Molt were measured on the same day with the direct-call version, using the same driver and launch settings, five launches each. This was a separate run from C++ and Blueprint, and the embedded wasm differs from the one measured in the Editor rows.
 - Each launch checks 256 seeds against C++ and validates every batch sum. Rotate case order, warm up for three batches per case and record 15. BenchMath and BenchRead use 16 blocks of 125 calls with GInitRunaway() before timing each block to clear accumulated BP iterations. The normal limit remains in place. A pilot that hit this limit was discarded.
 - Sum FPlatformTime::Cycles64 intervals and divide by call count. Argument setup and checksum accumulation are timed. Lookup, spawning, counter resets and reporting are excluded. No baseline subtraction.
 - Each launch reports the median of 15 batch means. The table reports the median of five launches. MAD % is 100 times the median absolute deviation across launch medians divided by their median. All five launches are shown. Five observations do not establish statistical significance.

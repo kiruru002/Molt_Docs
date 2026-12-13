@@ -2,7 +2,7 @@
 
 ## Follow-up measurements (2026-12-13)
 
-Microseconds per function call, lower is better. Editor runs in Development Editor with `-game`. Development and Shipping are packaged builds. BenchMath covers 512 updates and BenchRead covers 128 reads.
+Microseconds per function call, lower is better. Editor runs in Development Editor with `-game`. Development and Shipping are packaged builds. BenchMath covers 512 updates and BenchRead covers 128 reads. Development and Shipping Molt values use the version that calls UE functions directly. Editor Molt values come from the version before direct calls; the direct-call version was not measured in Editor.
 
 | Build | Implementation | BenchCall | BenchMath | BenchRead |
 |---|---|---:|---:|---:|
@@ -12,10 +12,10 @@ Microseconds per function call, lower is better. Editor runs in Development Edit
 | Editor | Molt release | 0.617 | 2.117 | 14.797 |
 | Development | C++ | 0.165 | 1.641 | 0.243 |
 | Development | Blueprint | 0.212 | 83.338 | 28.004 |
-| Development | Molt wasm2c | 0.270 | 1.773 | 9.256 |
+| Development | Molt wasm2c | 0.282 | 1.761 | 1.294 |
 | Shipping | C++ | 0.041 | 1.515 | 0.116 |
 | Shipping | Blueprint | 0.072 | 58.540 | 17.607 |
-| Shipping | Molt wasm2c | 0.122 | 1.628 | 6.563 |
+| Shipping | Molt wasm2c | 0.126 | 1.611 | 0.967 |
 
 [Five launches, variability, conditions and reproduction](ReferenceResults.md)
 
