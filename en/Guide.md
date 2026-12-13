@@ -453,7 +453,6 @@ fns written with the names and shapes below are called from UE events. Others be
 | Children of Actor or ActorComponent (Pawn, Character, GameModeBase, StaticMeshActor, ...) | `begin_play()`, `tick(dt: f32)`, `end_play()` |
 | Children of `Hud` | The three above and `draw_hud()`. Drawing to the canvas (`draw_text` etc.) works only inside `draw_hud` |
 | `UserWidget` | `build_widget()`, `construct()`, `tick(dt: f32)`, and the three drag and drop functions |
-| `GameInstanceSubsystem`, `WorldSubsystem`, `LocalPlayerSubsystem`, `EngineSubsystem` | `initialize()`, `deinitialize()`. GameInstance and World ones also `tick(dt: f32)`, World ones also `world_begin_play()` ([Subsystems and commands](#subsystems-and-commands)) |
 
 - If the name or shape differs from the table, it becomes a plain function and is not called by events (no error is shown).
 - `begin_play` and the others are received by overriding the parent's BP events (ReceiveBeginPlay, ...). BP events not in the table can also be received by a fn named in snake case after the UE name (`receive_actor_begin_overlap(other: Option<Actor>)`). Add a `BlueprintImplementableEvent` to your own C++ class and Rust can receive it too.
@@ -580,38 +579,6 @@ shape.bind("OnComponentBeginOverlap", *self, "on_touch");     // delegate name, 
 - Binding the same pair twice still calls the function only once.
 - Delegates with enum or uint8 arguments cannot be bound.
 - There is no way to unbind a bound delegate. It unbinds when the other side or the receiver is destroyed. To pause in the meantime, check a flag in props at the top of the receiving function and return. For a button, `set_is_enabled(false)` makes it impossible to press.
-
-### Subsystems and commands
-
-```rust
-uclass! {
-    pub ArenaCheats : WorldSubsystem;
-    props {}
-    fns {
-        add_score_cmd(args: Vec<String>);
-    }
-    commands {
-        "sample.AddScore" => add_score_cmd;
-    }
-}
-```
-
-- With `GameInstanceSubsystem`, `WorldSubsystem`, `LocalPlayerSubsystem` or `EngineSubsystem` as the parent, the class becomes a UE subsystem.
-- When they are made: GameInstance and LocalPlayer ones when play starts (PIE or game). World ones for each game and PIE world, never for the editor world. Engine ones after startup, once the wasm is loaded.
-- Get the instance with `molt::subsystem::<ArenaCheats>(self)`. It returns the one in self's world, or None.
-- When the wasm is swapped, a class whose shape is unchanged is not remade (its props stay). For a class whose shape changed, the old instance is removed and a new one added. The old one gets no `deinitialize`, and the new one starts from `initialize`. In a world already playing, `world_begin_play` is called too.
-- Instances of a class removed from the wasm stay until their owner ends (PIE ends, the editor closes), and do nothing.
-- Only a class that has `tick` ticks, and it stops while the game is paused.
-
-Commands
-
-- `commands` lists console names and the fns they call. Only subsystem classes can have them (on other classes they are not registered, and LogMolt shows an Error).
-- The function must be `fn(self, args: Vec<String>)`. The words typed after the name go into args, split at spaces. A function of another shape is a Rust compile error.
-- Typing the command calls the instance in that world. Typed in the editor's Output Log box, it reaches the PIE instance while PIE runs. If there is no instance, LogMolt shows `there is no ... here` and nothing happens.
-- Commands are registered again when a save swaps the wasm. A renamed command loses its old name.
-- A name used by another class keeps the wasm out (`two commands are named ...`). A name C++ or BP registered first is not overwritten, and LogMolt shows an Error.
-- Commands are not registered in Shipping.
-- Prefix the names with your own project's (the sample uses `sample.`).
 
 ### Drag and drop reference
 
