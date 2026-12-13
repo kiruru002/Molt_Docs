@@ -1,0 +1,98 @@
+# Molt runtime measurements
+
+## Follow-up measurements (2026-12-13)
+
+Microseconds per function call, lower is better. Editor runs in Development Editor with `-game`. Development and Shipping are packaged builds. BenchMath covers 512 updates and BenchRead covers 128 reads.
+
+| Build | Implementation | BenchCall | BenchMath | BenchRead |
+|---|---|---:|---:|---:|
+| Editor | C++ | 0.409 | 1.903 | 0.617 |
+| Editor | Blueprint | 0.502 | 160.756 | 51.783 |
+| Editor | Molt dev | 0.675 | 3.982 | 15.886 |
+| Editor | Molt release | 0.617 | 2.117 | 14.797 |
+| Development | C++ | 0.165 | 1.641 | 0.243 |
+| Development | Blueprint | 0.212 | 83.338 | 28.004 |
+| Development | Molt wasm2c | 0.270 | 1.773 | 9.256 |
+| Shipping | C++ | 0.041 | 1.515 | 0.116 |
+| Shipping | Blueprint | 0.072 | 58.540 | 17.607 |
+| Shipping | Molt wasm2c | 0.122 | 1.628 | 6.563 |
+
+[Five launches, variability, conditions and reproduction](ReferenceResults.md)
+
+## Original run (three launches alongside a UE build)
+
+
+On December 13, 2026, a call that ran 512 integer updates took 4.05 µs with the dev build and 2.53 µs with release. Reading the same Actor's position 128 times took 19.74 µs with release. These results cover one machine running a separate UE source build in the background.
+
+## Time per function call
+
+Median time in ns, lower is better. The ratio divides dev time by release time. Both profiles ran in Wasmtime under Development Editor. The release label refers to Rust optimization. Packaged wasm2c and Shipping performance remain untested here.
+
+| Case | Molt dev | Molt release | dev / release |
+|---|---:|---:|---:|
+| BenchCall | 929.7 | 882.1 | 1.05× |
+| BenchMath | 4045.3 | 2529.6 | 1.60× |
+| BenchRead | 20253.2 | 19744.2 | 1.03× |
+
+| Profile | Case | Run 1 | Run 2 | Run 3 | Median | Min – max of 45 batches |
+|---|---|---:|---:|---:|---:|---:|
+| dev | BenchCall | 929.7 | 773.0 | 1318.8 | 929.7 | 660.4 – 1452.9 |
+| dev | BenchMath | 4045.3 | 3984.2 | 7940.6 | 4045.3 | 3955.0 – 11338.2 |
+| dev | BenchRead | 20253.2 | 15441.8 | 26984.9 | 20253.2 | 15342.5 – 29995.8 |
+| release | BenchCall | 882.1 | 632.3 | 1208.8 | 882.1 | 624.2 – 1356.5 |
+| release | BenchMath | 2529.6 | 2128.3 | 2761.4 | 2529.6 | 2118.0 – 2974.6 |
+| release | BenchRead | 19744.2 | 14713.0 | 24720.2 | 19744.2 | 14661.1 – 27087.6 |
+
+The release median for 128 position reads ranged from 14.71 to 24.72 µs across launches. The 0.51 µs difference between the two profiles is small relative to that variation. The integer workload took less time with release in all three runs. Repeat on an idle machine before relying on small differences.
+
+## Setup
+
+- Intel Core i9-13900KF, 24 cores / 32 threads, 64 GB RAM, Windows 11 Home 10.0.26300, Balanced power plan. The process ran at AboveNormal priority and requested game-thread affinity mask 0x10 (logical CPU 4). No exclusive CPU reservation or locked frequency.
+- Stock UE 5.8.4 CL 58902052, Win64 Development Editor, MSVC 14.44.35226, Windows SDK 10.0.22621.0. One Actor in /Engine/Maps/Entry, separate -game processes with -nullrhi, no sound or VSync.
+- Molt 0.2.0, Wasmtime 51.0.0, default Cranelift, profiling off. Rust and Cargo 1.95.0, wasm32-unknown-unknown, panic abort. The dev profile uses opt-level 0 for game and 3 for molt. Release uses opt-level 3 and thin LTO.
+
+The C++ driver resolves the UFunction once, then passes and receives one int32 through ProcessEvent on the game thread. Seeds cycle from 1 to 256. The timed loop includes preparing arguments, dispatch, and adding returned values to a checksum. It excludes startup, compilation, spawning, lookup and logging. No baseline subtraction.
+
+| Case | Work per call | Calls per batch | Expected sum |
+|---|---|---:|---:|
+| BenchCall | Return seed + 1 | 100,000 | 12,942,320 |
+| BenchMath | Start at seed and repeat `x = (x * 251 + 17) % 65521` 512 times | 2,000 | 65,699,240 |
+| BenchRead | Add integer Z (123) to seed 128 times, reading location each time via get_actor_location → molt_call → K2_GetActorLocation | 2,000 | 31,740,008 |
+
+Each launch checks all 256 inputs against a C++ reference, rotates the first case each round, warms up for three batches per case and records 15. All batch sums must match. Divide elapsed time from FPlatformTime::Cycles64 by call count, take the median of 15 batch means and then the median across three launches. Ratios use unrounded values.
+
+## Reproduction
+
+1. Create a fresh C++ project named MoltSpeedTest using UE 5.8.4. Install the Visual Studio 2022 C++ toolchain and Rust with `rustup target add wasm32-unknown-unknown`. Copy the distribution of Molt 0.2.0 into Plugins/Molt and enable Molt in the uproject.
+2. The distribution targets UE 5.9. For this test only, set EngineVersion in the copied Molt.uplugin to 5.8.0, the compatibility version checked by 5.8.4. Move Plugins/Molt/Content and Plugins/Molt/Rust/sample/sample.shape outside the project and recreate the empty Content directory under the plugin. The 5.9 sample assets cannot load on 5.8. This tests only the benchmark class.
+3. Copy [benchmark](../benchmark/) to the project root. Copy [SpeedProbe.cpp](../benchmark/SpeedProbe.cpp) to Source/MoltSpeedTest. Copy Plugins/Molt/Rust to Molt at the project root. Remove the sample dependency from Molt/game/Cargo.toml and replace Molt/game/src/lib.rs with [lib.rs](../benchmark/lib.rs). Keep the editor closed to preserve the supplied bindings.
+4. Run in PowerShell 7 at the project root. Archive previous Saved/Logs/Speed-*.log files before repeating.
+
+```powershell
+$engine = 'C:\Program Files\Epic Games\UE_5.8\Engine'
+$project = (Resolve-Path .\MoltSpeedTest.uproject).Path
+$kit = (Resolve-Path .\benchmark).Path
+& "$engine\Build\BatchFiles\Build.bat" MoltSpeedTestEditor Win64 Development "-Project=$project" -WaitMutex -NoHotReloadFromIDE
+if ($LASTEXITCODE) { throw 'Editor build failed' }
+Push-Location .\Molt
+try {
+    cargo build --offline --target wasm32-unknown-unknown -p game --profile release
+    if ($LASTEXITCODE) { throw 'release failed' }
+    cargo build --offline --target wasm32-unknown-unknown -p game --profile dev
+    if ($LASTEXITCODE) { throw 'dev failed' }
+    Copy-Item .\target\wasm32-unknown-unknown\debug\game.wasm .\game.wasm
+    Copy-Item .\target\wasm32-unknown-unknown\release\game.wasm .\game.release.wasm
+} finally { Pop-Location }
+& "$kit\Run.ps1" -EngineDir $engine -MoltProject $project
+& "$engine\Binaries\ThirdParty\Python3\Win64\python.exe" "$kit\summarize.py" .\measured.csv --logs .\Saved\Logs
+```
+
+[Run.ps1](../benchmark/Run.ps1) temporarily moves game.release.wasm aside for dev runs. Order is dev/release, release/dev, dev/release. The original comparison interleaved one other configuration per pair. To check the [270 supplied rows](../benchmark/molt.csv), run [summarize.py](../benchmark/summarize.py) with just the CSV path. The log parser checks success, profile, counts, duplicate rows and sums.
+
+| File | SHA-256 |
+|---|---|
+| SpeedProbe.cpp | `fbd9d2c978fb66fd687dcb8ffb776eadf9d166d101ee61544ddd08d4c553d673` |
+| game.wasm (dev) | `bccd566746c14637e82c0564d34d71dc875365e2a9982b035793f9606bc7f7f9` |
+| game.release.wasm | `b82d3b6d537895c62973379df56a900c76f7070f07a990e88922d382f9d9d8a5` |
+
+Build paths in debug information may affect hashes on another machine. Check the return values and logs as well. [日本語](../ja/RuntimeSpeed.md)
