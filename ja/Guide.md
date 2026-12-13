@@ -27,16 +27,16 @@ UE のゲームプレイのクラスを Rust で書き、WebAssembly(wasm)にし
 | 当たり判定・トレース・タイマー・async | 確認済み |
 | UI の見た目を WBP で作り、ボタン・チェックボックス・スライダーの操作を Rust で受ける | 確認済み |
 | カードなどをドラッグ&ドロップで動かす | 確認済み(Shipping を含む) |
-| 親にできる 10 個のクラスを、それぞれ親にして書く | 確認済み(見本の Class Gallery) |
+| UE のクラスを親にして書く(Object・Actor・ActorComponent・Pawn・Character・PlayerController・GameModeBase・HUD・SaveGame・StaticMeshActor) | 確認済み(見本の Class Gallery と点検) |
 | Rust のクラスを親にして BP を作る | 確認済み(同上) |
-| 既存の BP を親にして Rust のクラスを作る | 確認済み(同上)。BP が MLT_Actor か MLT_Pawn を継いでいること |
+| 既存の BP を親にして Rust のクラスを作る | 確認済み(同上) |
 
 作っていない物は [未対応](#未対応) にまとめてある
 
 ### 主な制約
 
 - プラグインが読む wasm は 1 つ。クラスは全部その中
-- 親にできる UE のクラスは 10 個(Object・Actor・ActorComponent・Pawn・Character・PlayerController・GameModeBase・HUD・UserWidget・SaveGame)と、MLT_Actor・MLT_Pawn を継いだ BP
+- 親にできるのは、BP で継げる UE のクラスと BP(自作の C++ のクラスも `Blueprintable` なら)。UserWidget の子は UserWidget だけ
 - 状態を置けるのは props だけ。Rust の型はフィールドを持てない。`static` は差し替えのたびに最初からになる
 - Rust はゲームスレッドからだけ呼ばれる。1 回の呼び出しが 5 秒(既定)を超えると止められる(Rust から呼んだ UE の処理の時間も数える)
 - レプリケーション・RPC は無い
@@ -451,11 +451,13 @@ fns に下の名前と形で書いた関数は、UE のイベントから呼ば�
 
 | 親 | UE から呼ばれる fns |
 |---|---|
-| `Actor`・`ActorComponent`・`Pawn`・`Character`・`PlayerController`・`GameModeBase` | `begin_play()`、`tick(dt: f32)`、`end_play()` |
-| `Hud` | 上の 3 つと `draw_hud()`。キャンバスへの描画(`draw_text` など)は `draw_hud` の中でだけ効く |
+| Actor か ActorComponent の子(Pawn・Character・GameModeBase・StaticMeshActor など) | `begin_play()`、`tick(dt: f32)`、`end_play()` |
+| `Hud` の子 | 上の 3 つと `draw_hud()`。キャンバスへの描画(`draw_text` など)は `draw_hud` の中でだけ効く |
 | `UserWidget` | `build_widget()`、`construct()`、`tick(dt: f32)`、ドラッグ&ドロップの 3 つ |
 
 - 名前か形が表と違うと、ただの関数になり、イベントでは呼ばれない(エラーは出ない)
+- `begin_play` などは、親の BP のイベント(ReceiveBeginPlay など)を上書きして受ける。表に無い BP のイベントも、UE の名前をスネークケースにした fns で受けられる(`receive_actor_begin_overlap(other: Option<Actor>)`)。自作の C++ のクラスに `BlueprintImplementableEvent` を足せば、それも受けられる
+- `tick` を書いたクラスだけ Tick が回る
 - 親の UE のクラスの関数と同じ名前(UE の綴りにして同じ)で形が違う fns は、UE から呼べる関数にならず、LogMolt に `has the same name as the UE function ... Rename it` が出る
 
 ### 継承
@@ -466,12 +468,13 @@ fns に下の名前と形で書いた関数は、UE のイベントから呼ば�
 
 | 向き | 書き方 | 挙動 |
 |---|---|---|
-| UE の親クラスを継ぐ | `名前 : 親;` の親に、10 個のどれか | 親の UE の関数は `self.` でそのまま呼べる |
+| UE の親クラスを継ぐ | `名前 : 親;` の親に、BP で継げる UE のクラス(`ue.rs` の型) | 親の UE の関数は `self.` でそのまま呼べる |
 | Rust のクラスを継ぐ | 親に、`uclass!` で作った型 | 子に同じ名前の関数が無いイベントは、親の関数が呼ばれる。同じ名前を書くと子の方が呼ばれる。呼ばれるのは 1 つだけ |
 | Rust のクラスを親にして WBP・BP を作る | エディタで、親クラスに Rust のクラスを選ぶ | 見た目は WBP、動きは Rust |
 | 既存の BP を親にして Rust のクラスを作る | `blueprint_parent!` と `uclass!` | BP の部品・変数の既定値・BeginPlay のグラフはそのまま働き、その後に Rust の `begin_play` が呼ばれる |
 
-- 自作の C++ のクラスなど、10 個のほかの UE のクラスを直接の親にはできない
+- BP で継げないクラス(関数ライブラリなど)を親に書くと、Rust のコンパイルエラーになる
+- Rust のクラスを親にした BP が BeginPlay などのイベントを自分で書くと、BP 同士の親子と同じく、Parent のノードで親を呼ばない限り Rust の関数は動かない。新しく作った BP には UE が Parent のノードを置く。呼んでいないと BP のコンパイルで警告が出る
 - Rust の親の分も動かしたいときは、子の関数から親の関数を呼ぶ。親は、クラスの並びで子より先に書く
 - Rust のクラスを親にした WBP は、親のクラスの名前を変える・並びから外すと、親を失う。その状態で保存しない
 - Rust のクラスを親にした BP を置いた物は、形を変える差し替え(props・fns の増減)で、BP の変数に実行中に入った値が既定値に戻る。Rust の props は残る。差し替えをまたいで持ちたい値は props に置く
@@ -489,12 +492,12 @@ uclass! {
 }
 ```
 
-- 親の BP は、MLT_Actor か MLT_Pawn を親にして作ってあること(ほかの MLT_* は対象外。Rust のクラスを親にした WBP は別の形で、[UI を作る](#3-ui-を作る)のとおり)。ふつうの Actor を親にした既存の BP は、先に BP の親クラスを MLT_Actor へ替える
-- 2 つ目(`Actor`)は、その BP が継いでいる molt の型。パスは BP のアセットのパス([パスの書き方](#パスの書き方))
+- 親の BP は、BP で継げる物なら何でもよい(WBP は除く。Rust のクラスを親にした WBP は別の形で、[UI を作る](#3-ui-を作る)のとおり)
+- 2 つ目(`Actor`)は、その BP が継いでいる UE の型。パスは BP のアセットのパス([パスの書き方](#パスの書き方))
 - できるのは BP の子の新しいクラス(`Brute`)で、BP そのものは変わらない。Rust の処理が要る所では `Brute` を置く・出す。クラスの並びに書くのは `Brute` だけ
 - BP の変数は `ue_prop!(self, "<BP のクラスのパス>", "変数名", 型)` で読み書きする
 - 親の BP をコンパイルし直すと、Rust のクラスは作り直され、置いてある物は置き直される
-- パスに BP が無い・BP が MLT_* を継いでいないときは、Rust のクラスは作られず、LogMolt に `parent ... cannot be used: 理由` が出る
+- パスに BP が無いときは、Rust のクラスは作られず、LogMolt に `parent ... cannot be used: 理由` が出る
 - BP が自分で作った関数とカスタムイベントを Rust から呼ぶ口は無い
 
 ### UE の関数を呼ぶ
@@ -717,7 +720,7 @@ spawn_task(*self, async move {
 
 - Win64 以外のプラットフォーム。家庭用ゲーム機も含む(パッケージは JIT を使わない形にしてあるが、対象にしていない)
 - エンジンの側(`Engine/Plugins/Marketplace`)に入れる置き方。プロジェクトの `Plugins` に入れる
-- MLT_Actor・MLT_Pawn 以外を継いだ BP を親にした Rust のクラス
+- UserWidget の子(CommonUI の部品など)を親にした Rust のクラス
 - レプリケーション・RPC
 - マップのキーに小数・構造体。fns の enum の引数と、参照で返す引数
 - enum・uint8 の引数を持つデリゲート。結んだデリゲートを外す口

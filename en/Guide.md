@@ -27,16 +27,16 @@ The target is UE 5.9 (checked with the installed 5.9.0), Win64, and C++ projects
 | Collision, traces, timers, async | Verified |
 | Build the UI look in a WBP, and handle button, checkbox, and slider input in Rust | Verified |
 | Move cards and other items by drag and drop | Verified (including Shipping) |
-| Write each of the 10 classes that can be a parent, using it as the parent | Verified (Class Gallery sample) |
+| Write classes with UE classes as parents (Object, Actor, ActorComponent, Pawn, Character, PlayerController, GameModeBase, HUD, SaveGame, StaticMeshActor) | Verified (Class Gallery sample and the self test) |
 | Create a BP with a Rust class as the parent | Verified (same as above) |
-| Create a Rust class with an existing BP as the parent | Verified (same as above). The BP must inherit from MLT_Actor or MLT_Pawn |
+| Create a Rust class with an existing BP as the parent | Verified (same as above) |
 
 Items not built are listed in [Not supported](#not-supported)
 
 ### Main limitations
 
 - The plugin reads one wasm file. All classes are in it
-- 10 UE classes can be parents (Object, Actor, ActorComponent, Pawn, Character, PlayerController, GameModeBase, HUD, UserWidget, SaveGame), plus BPs that inherit from MLT_Actor or MLT_Pawn
+- Any UE class or BP that a BP can inherit from can be a parent (your own C++ classes too, if they are `Blueprintable`). Among UserWidget classes, only UserWidget itself
 - State can only be stored in props. Rust types cannot have fields. `static` starts from scratch every time the code is swapped
 - Rust is called only from the game thread. A single call is stopped if it takes longer than 5 seconds (default). Time spent in UE calls made from Rust is also counted
 - No replication or RPC
@@ -450,11 +450,13 @@ fns written with the names and shapes below are called from UE events. Others be
 
 | Parent | fns called from UE |
 |---|---|
-| `Actor`, `ActorComponent`, `Pawn`, `Character`, `PlayerController`, `GameModeBase` | `begin_play()`, `tick(dt: f32)`, `end_play()` |
-| `Hud` | The three above and `draw_hud()`. Drawing to the canvas (`draw_text` etc.) works only inside `draw_hud` |
+| Children of Actor or ActorComponent (Pawn, Character, GameModeBase, StaticMeshActor, ...) | `begin_play()`, `tick(dt: f32)`, `end_play()` |
+| Children of `Hud` | The three above and `draw_hud()`. Drawing to the canvas (`draw_text` etc.) works only inside `draw_hud` |
 | `UserWidget` | `build_widget()`, `construct()`, `tick(dt: f32)`, and the three drag and drop functions |
 
 - If the name or shape differs from the table, it becomes a plain function and is not called by events (no error is shown).
+- `begin_play` and the others are received by overriding the parent's BP events (ReceiveBeginPlay, ...). BP events not in the table can also be received by a fn named in snake case after the UE name (`receive_actor_begin_overlap(other: Option<Actor>)`). Add a `BlueprintImplementableEvent` to your own C++ class and Rust can receive it too.
+- Only a class that has `tick` ticks.
 - A fn with the same name as a UE parent class function (same when spelled in UE form) but a different shape is not made a UE-callable function, and LogMolt shows `has the same name as the UE function ... Rename it`.
 
 ### Inheritance
@@ -465,12 +467,13 @@ There are two directions.
 
 | Direction | How to write | Behavior |
 |---|---|---|
-| Inherit a UE parent class | The parent in `name : parent;` is one of the 10 types | The parent's UE functions can be called as they are with `self.` |
+| Inherit a UE parent class | The parent in `name : parent;` is a UE class that a BP can inherit from (a type in `ue.rs`) | The parent's UE functions can be called as they are with `self.` |
 | Inherit a Rust class | The parent is a type made with `uclass!` | For events with no same-named function in the child, the parent's function is called. If the child writes the same name, the child's function is called. Only one of them is called |
 | Make a WBP or BP with a Rust class as parent | In the editor, choose the Rust class as the parent class | Looks like a WBP, behaves as Rust |
 | Make a Rust class with an existing BP as parent | `blueprint_parent!` and `uclass!` | The BP's widgets, variable defaults, and BeginPlay graph work as they are. Then Rust's `begin_play` is called |
 
-- You cannot make a custom C++ class, or any UE class other than the 10, a direct parent.
+- Writing a class that a BP cannot inherit from (a function library, ...) as the parent is a Rust compile error.
+- When a BP with a Rust class as parent writes its own BeginPlay or other event, the Rust function does not run unless the BP calls the parent with a Parent node, just like a BP child of a BP. UE places the Parent node in a newly created BP. Without it, compiling the BP shows a warning.
 - To also run the parent's Rust functions, call the parent function from the child function. The parent is written before the child in the class list.
 - A WBP whose parent is a Rust class loses its parent if you change that class's name or remove it from the list. Do not save in that state.
 - For BP instances whose parent is a Rust class: a change in shape (adding or removing props or fns) resets the values set on the BP's variables during play back to their defaults. Rust props remain. Put values that must persist across swaps in props.
@@ -488,12 +491,12 @@ uclass! {
 }
 ```
 
-- The parent BP must be made with MLT_Actor or MLT_Pawn as its parent. Other MLT_* are not supported. A WBP with a Rust class as parent is a different form, as described in [Building UI](#3-building-ui). For a regular existing BP with a plain Actor parent, first change the BP's parent class to MLT_Actor.
-- The second argument (`Actor`) is the molt type that the BP inherits. The path is the BP asset's path ([Writing paths](#writing-paths)).
+- Any BP that a BP can inherit from can be the parent (not a WBP. A WBP with a Rust class as parent is a different form, as described in [Building UI](#3-building-ui)).
+- The second argument (`Actor`) is the UE type that the BP inherits. The path is the BP asset's path ([Writing paths](#writing-paths)).
 - What you create is a new child class of the BP (`Brute`). The BP itself does not change. Place or spawn `Brute` where Rust processing is needed. Only `Brute` is written in the class list.
 - Read and write BP variables with `ue_prop!(self, "<BP class path>", "variable name", type)`.
 - When the parent BP is recompiled, the Rust class is recreated and the placed objects are placed again.
-- If the path has no BP, or the BP does not inherit MLT_*, the Rust class is not created, and LogMolt shows `parent ... cannot be used: reason`.
+- If the path has no BP, the Rust class is not created, and LogMolt shows `parent ... cannot be used: reason`.
 - There is no way from Rust to call functions and custom events that the BP itself has made.
 
 ### Calling UE functions
@@ -716,7 +719,7 @@ Not built:
 
 - Platforms other than Win64, including consoles. (The package is built without JIT, but it is not a target.)
 - Placing it on the engine side (`Engine/Plugins/Marketplace`). Put it in the project's `Plugins`.
-- Rust classes whose parent is a BP derived from something other than MLT_Actor or MLT_Pawn.
+- Rust classes whose parent is a child of UserWidget (CommonUI widgets, ...).
 - Replication and RPC.
 - Map keys of float or struct. Enum arguments in fns, and arguments returned by reference.
 - Delegates with enum or uint8 arguments. No way to unbind a bound delegate.

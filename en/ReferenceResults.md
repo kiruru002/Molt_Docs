@@ -23,6 +23,20 @@ Lower is faster. Editor means Development Editor with `-game`. Development and S
 
 [Editor CSV](../benchmark/references/Editor.csv) · [Development CSV](../benchmark/references/Development.csv) · [Shipping CSV](../benchmark/references/Shipping.csv)
 
+## Which settings each row means
+
+| Row | When it applies | Settings |
+|---|---|---|
+| Editor C++ and Blueprint | Playing in the editor | The usual editor (built as Development Editor). Measured with `UnrealEditor.exe <uproject> -game`, the same launch as Standalone Game in the editor |
+| Editor Molt dev | Playing in the editor. PIE always uses this | Wasmtime runs the cargo dev build (`Molt/game.wasm`). PIE reads the dev build even when a release wasm exists |
+| Editor Molt release | `-game` or Standalone Game in the editor, when a release wasm exists | `molt.BuildRelease` writes `Molt/game.release.wasm`. The log shows `loading the release wasm` |
+| Development | Packages for internal play | Project Settings > Project > Packaging > Build Configuration set to Development. With RunUAT, `BuildCookRun -clientconfig=Development`. Molt turns the release wasm into C with wasm2c and builds it into the EXE |
+| Shipping | Packages you ship | The same setting set to Shipping. With RunUAT, `BuildCookRun -clientconfig=Shipping`. Molt works as in Development |
+
+- C++ and Blueprint in PIE were not measured. PIE runs inside the editor process, so it should be close to the Editor rows (an estimate)
+- DebugGame and Test were not measured
+- wasm2c is how Molt packages a project that has a Rust workspace (`Molt/Cargo.toml`). Development and Shipping differ only in the UE executable configuration; Molt has no setting to switch
+
 ## Development time divided by Shipping time
 
 A ratio above 1 means Shipping took less time. Ratios use unrounded medians.

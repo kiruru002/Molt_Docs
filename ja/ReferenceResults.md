@@ -28,6 +28,20 @@ Molt の dev / release は Rust の設定を表す。
 
 [Editor CSV](../benchmark/references/Editor.csv) · [Development CSV](../benchmark/references/Development.csv) · [Shipping CSV](../benchmark/references/Shipping.csv)
 
+## 表の行と設定
+
+| 表の行 | 当たる場面 | 設定 |
+|---|---|---|
+| Editor の C++・Blueprint | エディタで遊ぶ | 普段のエディタ(Development Editor でビルドした物)。測ったのは `UnrealEditor.exe <uproject> -game`(エディタの Standalone Game と同じ起動) |
+| Editor の Molt dev | エディタで遊ぶ。PIE はいつもこれ | wasmtime で、cargo の dev ビルド(`Molt/game.wasm`)を動かす。PIE は出荷用の wasm があっても dev を読む |
+| Editor の Molt release | エディタの `-game`・Standalone Game で、出荷用の wasm があるとき | `molt.BuildRelease` で `Molt/game.release.wasm` を作る。ログに `loading the release wasm` が出る |
+| Development | 社内で遊ぶパッケージ | Project Settings > Project > Packaging > Build Configuration を Development。RunUAT は `BuildCookRun -clientconfig=Development`。Molt は出荷用の wasm を wasm2c で C にして EXE に入れる |
+| Shipping | 配るパッケージ | 同じ所を Shipping。RunUAT は `BuildCookRun -clientconfig=Shipping`。Molt は Development と同じ |
+
+- PIE の C++・Blueprint は測っていない。PIE はエディタのプロセスの中で動くので、Editor の行に近い(推測)
+- DebugGame・Test は測っていない
+- Molt の wasm2c は、プロジェクトに Rust のワークスペース(`Molt/Cargo.toml`)があるときのパッケージの形。Development と Shipping の差は UE の実行ファイルの構成の差で、Molt 側に切り替える設定は無い
+
 ## Development の時間 ÷ Shipping の時間
 
 1 を超えると Shipping の方が短い。
