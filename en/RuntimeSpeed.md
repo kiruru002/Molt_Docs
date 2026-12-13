@@ -95,4 +95,11 @@ try {
 | game.wasm (dev) | `bccd566746c14637e82c0564d34d71dc875365e2a9982b035793f9606bc7f7f9` |
 | game.release.wasm | `b82d3b6d537895c62973379df56a900c76f7070f07a990e88922d382f9d9d8a5` |
 
-Build paths in debug information may affect hashes on another machine. Check the return values and logs as well. [日本語](../ja/RuntimeSpeed.md)
+Build paths in debug information may change the wasm hashes on another machine.
+Even with different hashes, the same work was measured when both of these match.
+`summarize.py` checks both and stops on any run that does not match.
+
+- The return value totals match the Expected sum column
+- The launch log (`Saved/Logs/Speed-*.log`) shows which wasm ran: `loading the release wasm` for release, `no release wasm` for dev
+
+[日本語](../ja/RuntimeSpeed.md)

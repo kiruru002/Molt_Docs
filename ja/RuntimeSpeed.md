@@ -2,7 +2,10 @@
 
 ## 追加測定（2026-12-13）
 
-1 呼び出しあたりの µs。小さいほど短い。Editor は Development Editor の `-game`、Development と Shipping は配布版。BenchMath は 512 回、BenchRead は 128 回をまとめた値。
+1 呼び出しあたりの µs。
+小さいほど短い。
+Editor は Development Editor の `-game`、Development と Shipping は配布版。
+BenchMath は 512 回、BenchRead は 128 回をまとめた値。
 
 | 実行環境 | 実装 | BenchCall | BenchMath | BenchRead |
 |---|---|---:|---:|---:|
@@ -22,11 +25,15 @@
 ## 初回の記録（別の UE ビルドと並行、3 起動）
 
 
-UE 5.8.4 で Actor の関数を呼び、戻り値を得るまでの時間を測った。512 回の整数演算を含む処理では、開発用の 4.05 µs が最適化後に 2.53 µs になった。位置を 128 回読む処理では、最適化後も 19.74 µs かかった。
+UE 5.8.4 で Actor の関数を呼び、戻り値を得るまでの時間を測った。
+512 回の整数演算を含む処理では、開発用の 4.05 µs が最適化後に 2.53 µs になった。
+位置を 128 回読む処理では、最適化後も 19.74 µs かかった。
 
 ## 1 回の関数呼び出しにかかった時間
 
-単位は ns。小さいほど短い。右端は dev の所要時間を release で割った値。
+単位は ns。
+小さいほど短い。
+右端は dev の所要時間を release で割った値。
 
 | ケース | Molt dev | Molt release | dev / release |
 |---|---:|---:|---:|
@@ -34,9 +41,13 @@ UE 5.8.4 で Actor の関数を呼び、戻り値を得るまでの時間を測�
 | BenchMath | 4045.3 | 2529.6 | 1.60× |
 | BenchRead | 20253.2 | 19744.2 | 1.03× |
 
-release は Rust のビルド設定を指す。両方とも Development Editor 上で Wasmtime を使った。パッケージ版の wasm2c や Shipping の性能はこの表から推定できない。
+release は Rust のビルド設定を指す。
+両方とも Development Editor 上で Wasmtime を使った。
+パッケージ版の wasm2c や Shipping の性能はこの表から推定できない。
 
-BenchRead では `get_actor_location()` が `molt_call` 経由で UE の `K2_GetActorLocation` を呼ぶ。19.74 µs はループと戻り値の処理を含めた 128 回分の時間。専用ホスト関数のコストは測っていない。
+BenchRead では `get_actor_location()` が `molt_call` 経由で UE の `K2_GetActorLocation` を呼ぶ。
+19.74 µs はループと戻り値の処理を含めた 128 回分の時間。
+専用ホスト関数のコストは測っていない。
 
 ## 起動ごとの結果（ns / 呼び出し）
 
@@ -49,7 +60,9 @@ BenchRead では `get_actor_location()` が `molt_call` 経由で UE の `K2_Get
 | release | BenchMath | 2529.6 | 2128.3 | 2761.4 | 2529.6 | 2118.0 – 2974.6 |
 | release | BenchRead | 19744.2 | 14713.0 | 24720.2 | 19744.2 | 14661.1 – 27087.6 |
 
-例えば BenchRead の release は起動ごとに 14.71〜24.72 µs と幅がある。dev と release の代表値の差は約 0.51 µs で、この環境では最適化の効果を切り分けにくい。整数演算では 3 回とも release の方が短かった。
+例えば BenchRead の release は起動ごとに 14.71〜24.72 µs と幅がある。
+dev と release の代表値の差は約 0.51 µs で、この環境では最適化の効果を切り分けにくい。
+整数演算では 3 回とも release の方が短かった。
 
 ## 環境と測り方
 
@@ -64,7 +77,10 @@ BenchRead では `get_actor_location()` が `molt_call` 経由で UE の `K2_Get
 | Rust | rustc / Cargo 1.95.0。dev は game が opt-level 0、molt が 3。release は opt-level 3、Thin LTO。どちらも panic=abort |
 | 並行負荷 | 別の UE ソースビルドが進行中。CPU とメモリ帯域の競合は変動する。負荷のない環境での絶対値や小差の優劣は判断できない |
 
-C++ で UFunction を先に検索し、ゲームスレッドから `ProcessEvent` で int32 を 1 個渡して int32 を受け取った。入力は 1〜256 の繰り返し。Actor の生成、関数検索、起動、コンパイル、ログ出力を除き、引数の準備と戻り値の加算を含むループを `FPlatformTime::Cycles64` で測った。空ループ分の差し引きはない。
+C++ で UFunction を先に検索し、ゲームスレッドから `ProcessEvent` で int32 を 1 個渡して int32 を受け取った。
+入力は 1〜256 の繰り返し。
+Actor の生成、関数検索、起動、コンパイル、ログ出力を除き、引数の準備と戻り値の加算を含むループを `FPlatformTime::Cycles64` で測った。
+空ループ分の差し引きはない。
 
 | ケース | 1 呼び出しの中身 | 1 バッチの呼び出し数 | 戻り値の合計 |
 |---|---|---:|---:|
@@ -72,16 +88,31 @@ C++ で UFunction を先に検索し、ゲームスレッドから `ProcessEvent
 | BenchMath | 入力を初期値に `x = (x * 251 + 17) % 65521` を 512 回 | 2,000 | 65,699,240 |
 | BenchRead | 同じ Actor の位置を 128 回読み、Z（123）を整数に変換して入力に加算 | 2,000 | 31,740,008 |
 
-各起動で 256 入力すべてを C++ の参照値と照合した。3 ケースの先頭を毎回ずらし、各 3 バッチをウォームアップに使ってから各 15 バッチを記録した。全バッチの合計値を照合し、失敗時にはその起動の結果を採用しない。1 バッチの経過時間を呼び出し数で割り、各起動の 15 個の中央値を求めた。代表値は 3 起動の中央値。表では小数第 1 位まで示し、比率は丸める前の値で計算した。
+各起動で 256 入力すべてを C++ の参照値と照合した。
+3 ケースの先頭を毎回ずらし、各 3 バッチをウォームアップに使ってから各 15 バッチを記録した。
+全バッチの合計値を照合し、失敗時にはその起動の結果を採用しない。
+1 バッチの経過時間を呼び出し数で割り、各起動の 15 個の中央値を求めた。
+代表値は 3 起動の中央値。
+表では小数第 1 位まで示し、比率は丸める前の値で計算した。
 
 ## 追試の手順
 
-別の作業を保存し、空の C++ プロジェクト `MoltSpeedTest` を用意する。既存のゲームのコードを上書きしないよう、以下は新規プロジェクトで行う。
+別の作業を保存し、空の C++ プロジェクト `MoltSpeedTest` を用意する。
+既存のゲームのコードを上書きしないよう、以下は新規プロジェクトで行う。
 
-1. UE 5.8.4、Visual Studio 2022 の C++ ツール、Rust と `rustup target add wasm32-unknown-unknown` を用意する。配布版 Molt 0.2.0 を `Plugins/Molt` にコピーし、uproject の Plugins に `{"Name":"Molt","Enabled":true}` を入れる。
-2. 0.2.0 は UE 5.9 用。今回の 5.8.4 では、コピーした `Molt.uplugin` の `EngineVersion` を互換判定に使う `5.8.0` にする。5.9 で保存された `Plugins/Molt/Content` と `Plugins/Molt/Rust/sample/sample.shape` をプロジェクト外へ退避し、空の `Plugins/Molt/Content` を作る。この手順で確認したのは計測クラスの動作まで。
-3. [benchmark](../benchmark/) をプロジェクト直下へコピーする。[SpeedProbe.cpp](../benchmark/SpeedProbe.cpp) を `Source/MoltSpeedTest/` へ置く。`Plugins/Molt/Rust` をフォルダーごと `Molt` としてプロジェクト直下へコピーし、`Molt/game/Cargo.toml` の `sample = ...` の行を削除する。[lib.rs](../benchmark/lib.rs) を `Molt/game/src/lib.rs` に置く。自動生成された別のバインディングに置き換わらないよう、計測前に GUI で開かない。
-4. エディターを閉じ、プロジェクト直下から PowerShell 7 で次を実行する。空き CPU の多い状態でも追試し、別マシンの値は分けて扱う。
+1. UE 5.8.4、Visual Studio 2022 の C++ ツール、Rust と `rustup target add wasm32-unknown-unknown` を用意する。
+   配布版 Molt 0.2.0 を `Plugins/Molt` にコピーし、uproject の Plugins に `{"Name":"Molt","Enabled":true}` を入れる。
+2. 0.2.0 は UE 5.9 用。
+   今回の 5.8.4 では、コピーした `Molt.uplugin` の `EngineVersion` を互換判定に使う `5.8.0` にする。
+   5.9 で保存された `Plugins/Molt/Content` と `Plugins/Molt/Rust/sample/sample.shape` をプロジェクト外へ退避し、空の `Plugins/Molt/Content` を作る。
+   この手順で確認したのは計測クラスの動作まで。
+3. [benchmark](../benchmark/) をプロジェクト直下へコピーする。
+   [SpeedProbe.cpp](../benchmark/SpeedProbe.cpp) を `Source/MoltSpeedTest/` へ置く。
+   `Plugins/Molt/Rust` をフォルダーごと `Molt` としてプロジェクト直下へコピーし、`Molt/game/Cargo.toml` の `sample = ...` の行を削除する。
+   [lib.rs](../benchmark/lib.rs) を `Molt/game/src/lib.rs` に置く。
+   自動生成された別のバインディングに置き換わらないよう、計測前に GUI で開かない。
+4. エディターを閉じ、プロジェクト直下から PowerShell 7 で次を実行する。
+   空き CPU の多い状態でも追試し、別マシンの値は分けて扱う。
 
 ```powershell
 $engine = 'C:\Program Files\Epic Games\UE_5.8\Engine'
@@ -102,9 +133,13 @@ try {
 & "$engine\Binaries\ThirdParty\Python3\Win64\python.exe" "$kit\summarize.py" .\measured.csv --logs .\Saved\Logs
 ```
 
-[Run.ps1](../benchmark/Run.ps1) は開発用の測定中に限り `game.release.wasm` を一時退避し、終了後に戻す。実行順は dev・release、release・dev、dev・release。元の計測では別の比較対象を各組に 1 回ずつ挟んだ。再実行時は `Saved/Logs/Speed-*.log` を先に退避する。
+[Run.ps1](../benchmark/Run.ps1) は開発用の測定中に限り `game.release.wasm` を一時退避し、終了後に戻す。
+実行順は dev・release、release・dev、dev・release。
+元の計測では別の比較対象を各組に 1 回ずつ挟んだ。
+再実行時は `Saved/Logs/Speed-*.log` を先に退避する。
 
-[summarize.py](../benchmark/summarize.py) は各ログの成功印、wasm の選択、行数、重複、合計値を検査する。収録済みの結果だけを再集計するには、上の最後のコマンドで `measured.csv` 以降を `"$kit\molt.csv"` に置き換える。
+[summarize.py](../benchmark/summarize.py) は各ログの成功印、wasm の選択、行数、重複、合計値を検査する。
+収録済みの結果だけを再集計するには、上の最後のコマンドで `measured.csv` 以降を `"$kit\molt.csv"` に置き換える。
 
 ## 測定に使ったファイル
 
@@ -116,4 +151,10 @@ try {
 | game.wasm (dev) | `bccd566746c14637e82c0564d34d71dc875365e2a9982b035793f9606bc7f7f9` |
 | game.release.wasm | `b82d3b6d537895c62973379df56a900c76f7070f07a990e88922d382f9d9d8a5` |
 
-デバッグ情報にビルドパスが入るため、別環境で生成した wasm のハッシュは変わり得る。追試時には戻り値の合計と起動ログも確認する。
+デバッグ情報にビルドパスが入るため、別の環境で作った wasm はハッシュが変わり得る。
+ハッシュが違っても、次の 2 つが合えば同じ処理を測れている。
+`summarize.py` もこの 2 つを照合し、合わない起動があれば止まる。
+
+- 戻り値の合計が、測る内容の表の値と一致する
+- 起動ログ（`Saved/Logs/Speed-*.log`）に、測った wasm の種類を示す行がある。
+  release は `loading the release wasm`、dev は `no release wasm`
