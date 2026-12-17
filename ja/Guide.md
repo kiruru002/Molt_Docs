@@ -474,7 +474,7 @@ fns に下の名前と形で書いた関数は、UE のイベントから呼ば�
 | Rust のクラスを親にして WBP・BP を作る | エディタで、親クラスに Rust のクラスを選ぶ | 見た目は WBP、動きは Rust |
 | 既存の BP を親にして Rust のクラスを作る | `blueprint_parent!` と `uclass!` | BP の部品・変数の既定値はそのまま働く。BP の BeginPlay などのグラフは、Rust から親の関数を呼んだ所で動く |
 
-- BP で継げないクラス(関数ライブラリなど)を親に書くと、Rust のコンパイルエラーになる
+- BP で継げないクラス(関数ライブラリなど)を親に書くと、Rust のコンパイルエラーになる。関数ライブラリは [関数ライブラリ](#関数ライブラリ) の `ulibrary!` で作る
 - Rust のクラスを親にした BP が BeginPlay などのイベントを自分で書くと、BP 同士の親子と同じく、Parent のノードで親を呼ばない限り Rust の関数は動かない。新しく作った BP には UE が Parent のノードを置く。呼んでいないと BP のコンパイルで警告が出る
 - 親の分も動かしたいときは、子の関数から親の関数を呼ぶ。呼ばなければ親の分は動かない。親が Rust のクラスなら `Brute::begin_play(self.0)`、BP なら `blueprint_parent!` の型の `EnemyBase::begin_play(self.0)`(`begin_play`・`tick`・`end_play`・`draw_hud`)。Rust の親は、クラスの並びで子より先に書く
 - BeginPlay などの順番は、BP 同士の親子と同じく、親を呼んだ所で決まる。Rust の `begin_play` は BP のイベントの上書きとして動くため。BP は Parent のノード、Rust は親の関数を、先頭に置けば親から子へ動く。例えば C++ > BP1 > Rust1 > BP2 > Rust2 で全部が先頭で親を呼ぶなら、BP1 のグラフ → Rust1 → BP2 の Parent より後の節 → Rust2
@@ -617,7 +617,6 @@ uclass! {
 - 親に `GameInstanceSubsystem`・`WorldSubsystem`・`LocalPlayerSubsystem`・`EngineSubsystem` を書くと、UE の Subsystem になる
 - 作られる時: GameInstance と LocalPlayer の物は遊び始め(PIE・ゲーム)。World の物はゲームと PIE の World ごとで、エディタの World には作らない。Engine の物は起動して wasm を読んだ後
 - 実物は `molt::subsystem::<ArenaCheats>(self)` で引く。self の World の物が返り、無ければ None
-- Rust の関数ライブラリ(BP に対象なしで出る static 関数)は今は無い。BP からどこでも呼びたい関数は、Engine の Subsystem の fns に置き、Get Subsystem のノードで掴んで呼ぶ(エディタの World でも在るのは Engine の物だけ)
 - wasm を差し替えても、形が同じクラスは作り直さない(props もそのまま)。形が変わったクラスは古い物を外して新しい物を足す。古い物の `deinitialize` は呼ばれず、新しい物は `initialize` から始まる。遊んでいる途中の World なら `world_begin_play` も呼ばれる
 - wasm から消したクラスの実物は、持ち主が終わるまで(PIE の終わり・エディタを閉じる)残り、何もしない
 - `tick` は書いたクラスだけ回り、ゲームの一時停止の間は止まる
@@ -631,6 +630,35 @@ uclass! {
 - 別のクラスと同じ名前は、wasm が入らない(`two commands are named ...`)。C++ や BP が先に持つ名前は上書きせず、LogMolt に Error
 - Shipping では登録しない
 - 名前の頭には自分のプロジェクトの物を付ける(見本は `sample.`)
+
+### 関数ライブラリ
+
+状態を持たない関数は `ulibrary!` で書く。BP では対象なしの関数として出る(UE の関数ライブラリと同じ)
+
+```rust
+ulibrary! {
+    pub Combat;
+    fns {
+        damage(base: i32, armor: i32) -> i32;
+        spawn_hit_fx(world_context: Object, at: Vec3);
+    }
+}
+
+impl Combat {
+    fn damage(base: i32, armor: i32) -> i32 {
+        (base - armor).max(1)
+    }
+    fn spawn_hit_fx(world_context: Object, at: Vec3) {
+        let _ = spawn_class::<Actor>(world_context, "/Game/Fx/BP_HitFx", at);
+    }
+}
+```
+
+- 関数は `self` を取らない。props は書けない。続く値は Subsystem か Actor に置く
+- 引数の名前を `world_context`(型は `Object` か `Option<Object>`)にすると UE の WorldContext になる。BP ではピンが隠れ、呼んだ BP が入る。spawn など World が要る関数に渡す
+- Rust からはふつうの関数として `Combat::damage(10, 3)` で呼ぶ
+- クラスの並び(`module!`)にも書く
+- ゲームのスレッドの外(AnimBP のスレッドで動く関数など)からは呼べない。呼ばれると Rust に入らず 0 の値を返す
 
 ### DataAsset
 

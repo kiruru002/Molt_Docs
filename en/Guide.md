@@ -473,7 +473,7 @@ There are two directions.
 | Make a WBP or BP with a Rust class as parent | In the editor, choose the Rust class as the parent class | Looks like a WBP, behaves as Rust |
 | Make a Rust class with an existing BP as parent | `blueprint_parent!` and `uclass!` | The BP's widgets and variable defaults work as they are. The BP's BeginPlay and other graphs run where Rust calls the parent function |
 
-- Writing a class that a BP cannot inherit from (a function library, ...) as the parent is a Rust compile error.
+- Writing a class that a BP cannot inherit from (a function library, ...) as the parent is a Rust compile error. Make function libraries with `ulibrary!` ([Function libraries](#function-libraries)).
 - When a BP with a Rust class as parent writes its own BeginPlay or other event, the Rust function does not run unless the BP calls the parent with a Parent node, just like a BP child of a BP. UE places the Parent node in a newly created BP. Without it, compiling the BP shows a warning.
 - To also run the parent's part, call the parent function from the child function. If you do not, the parent's part does not run. For a Rust parent, write `Brute::begin_play(self.0)`. For a BP parent, use the `blueprint_parent!` type: `EnemyBase::begin_play(self.0)` (`begin_play`, `tick`, `end_play`, `draw_hud`). A Rust parent is written before the child in the class list.
 - As between BPs, the order of BeginPlay and other events is set by where the parent is called, because Rust's `begin_play` runs as an override of the BP event. Put the Parent node (BP) or the parent function call (Rust) first, and they run from parent to child. For example, with C++ > BP1 > Rust1 > BP2 > Rust2 where each calls its parent first: BP1's graph → Rust1 → BP2's nodes after its Parent node → Rust2.
@@ -616,7 +616,6 @@ uclass! {
 - With `GameInstanceSubsystem`, `WorldSubsystem`, `LocalPlayerSubsystem` or `EngineSubsystem` as the parent, the class becomes a UE subsystem.
 - When they are made: GameInstance and LocalPlayer ones when play starts (PIE or game). World ones for each game and PIE world, never for the editor world. Engine ones after startup, once the wasm is loaded.
 - Get the instance with `molt::subsystem::<ArenaCheats>(self)`. It returns the one in self's world, or None.
-- Rust function libraries (static functions that show in BP with no target) do not exist yet. Put functions that BP should call from anywhere in an Engine subsystem's fns, and call them through a Get Subsystem node (only Engine subsystems also exist in the editor world).
 - When the wasm is swapped, a class whose shape is unchanged is not remade (its props stay). For a class whose shape changed, the old instance is removed and a new one added. The old one gets no `deinitialize`, and the new one starts from `initialize`. In a world already playing, `world_begin_play` is called too.
 - Instances of a class removed from the wasm stay until their owner ends (PIE ends, the editor closes), and do nothing.
 - Only a class that has `tick` ticks, and it stops while the game is paused.
@@ -630,6 +629,35 @@ Commands
 - A name used by another class keeps the wasm out (`two commands are named ...`). A name C++ or BP registered first is not overwritten, and LogMolt shows an Error.
 - Commands are not registered in Shipping.
 - Prefix the names with your own project's (the sample uses `sample.`).
+
+### Function libraries
+
+Write functions without state with `ulibrary!`. In BP they show up as functions with no target (the same as UE function libraries).
+
+```rust
+ulibrary! {
+    pub Combat;
+    fns {
+        damage(base: i32, armor: i32) -> i32;
+        spawn_hit_fx(world_context: Object, at: Vec3);
+    }
+}
+
+impl Combat {
+    fn damage(base: i32, armor: i32) -> i32 {
+        (base - armor).max(1)
+    }
+    fn spawn_hit_fx(world_context: Object, at: Vec3) {
+        let _ = spawn_class::<Actor>(world_context, "/Game/Fx/BP_HitFx", at);
+    }
+}
+```
+
+- The functions take no `self`. You cannot write props. Keep lasting values in a subsystem or an actor.
+- An argument named `world_context` (of type `Object` or `Option<Object>`) becomes UE's WorldContext. In BP the pin is hidden and the calling BP is passed. Pass it to functions that need a world, such as spawn.
+- From Rust, call them as plain functions: `Combat::damage(10, 3)`.
+- Also list the library in the class list (`module!`).
+- They cannot be called from outside the game thread (such as functions that run on the AnimBP thread). Such a call does not enter Rust and returns zero values.
 
 ### DataAsset
 
