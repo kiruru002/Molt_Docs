@@ -471,11 +471,12 @@ There are two directions.
 | Inherit a UE parent class | The parent in `name : parent;` is a UE class that a BP can inherit from (a type in `ue.rs`) | The parent's UE functions can be called as they are with `self.` |
 | Inherit a Rust class | The parent is a type made with `uclass!` | For events with no same-named function in the child, the parent's function is called. If the child writes the same name, the child's function is called. Only one of them is called |
 | Make a WBP or BP with a Rust class as parent | In the editor, choose the Rust class as the parent class | Looks like a WBP, behaves as Rust |
-| Make a Rust class with an existing BP as parent | `blueprint_parent!` and `uclass!` | The BP's widgets, variable defaults, and BeginPlay graph work as they are. Then Rust's `begin_play` is called |
+| Make a Rust class with an existing BP as parent | `blueprint_parent!` and `uclass!` | The BP's widgets and variable defaults work as they are. The BP's BeginPlay and other graphs run where Rust calls the parent function |
 
 - Writing a class that a BP cannot inherit from (a function library, ...) as the parent is a Rust compile error.
 - When a BP with a Rust class as parent writes its own BeginPlay or other event, the Rust function does not run unless the BP calls the parent with a Parent node, just like a BP child of a BP. UE places the Parent node in a newly created BP. Without it, compiling the BP shows a warning.
-- To also run the parent's Rust functions, call the parent function from the child function. The parent is written before the child in the class list.
+- To also run the parent's part, call the parent function from the child function. If you do not, the parent's part does not run. For a Rust parent, write `Brute::begin_play(self.0)`. For a BP parent, use the `blueprint_parent!` type: `EnemyBase::begin_play(self.0)` (`begin_play`, `tick`, `end_play`, `draw_hud`). A Rust parent is written before the child in the class list.
+- As between BPs, the order of BeginPlay and other events is set by where the parent is called, because Rust's `begin_play` runs as an override of the BP event. Put the Parent node (BP) or the parent function call (Rust) first, and they run from parent to child. For example, with C++ > BP1 > Rust1 > BP2 > Rust2 where each calls its parent first: BP1's graph → Rust1 → BP2's nodes after its Parent node → Rust2.
 - A WBP whose parent is a Rust class loses its parent if you change that class's name or remove it from the list. Do not save in that state.
 - For BP instances whose parent is a Rust class: a change in shape (adding or removing props or fns) resets the values set on the BP's variables during play back to their defaults. Rust props remain. Put values that must persist across swaps in props.
 - A Rust class with a WBP as its parent cannot be made (the WBP's widgets would not appear). LogMolt shows `parent ... cannot be used: reason`, and only that class is not made. Use the reverse form, "WBP with a Rust class as parent."
@@ -490,6 +491,12 @@ uclass! {
     props { }
     fns { begin_play(); }
 }
+
+impl Brute {
+    fn begin_play(self) {
+        EnemyBase::begin_play(self.0); // the parent BP's BeginPlay graph. It does not run unless you write this
+    }
+}
 ```
 
 - Any BP that a BP can inherit from can be the parent (not a WBP. A WBP with a Rust class as parent is a different form, as described in [Building UI](#3-building-ui)).
@@ -498,7 +505,16 @@ uclass! {
 - Read and write BP variables with `ue_prop!(self, "<BP class path>", "variable name", type)`.
 - When the parent BP is recompiled, the Rust class is recreated and the placed objects are placed again.
 - If the path has no BP, the Rust class is not created, and LogMolt shows `parent ... cannot be used: reason`.
-- There is no way from Rust to call functions and custom events that the BP itself has made.
+- Call functions and custom events that the BP itself has made with `bp_fn!`. Pass the arguments as values in the order of the BP's inputs, and write the return type after `->`. The return value is the BP's output (a tuple in output order if there are several).
+
+```rust
+let score = bp_fn!(self, "/Game/Enemies/BP_EnemyBase", "AddScore", (5, "boss".to_string()) -> i32); // Option<i32>
+bp_fn!(self, "/Game/Enemies/BP_EnemyBase", "Flash", ());                                            // bool: whether it was called
+```
+
+  - If the object is gone, the function does not exist, or the number of arguments does not match, it is not called and you get `None` or `false`. LogMolt shows the reason.
+  - Only the number of arguments and return values is checked. If the types differ but the counts match, the call goes through and the values are garbled. Match the BP function's types.
+  - Pass strings as `String`.
 
 ### Calling UE functions
 
@@ -512,6 +528,7 @@ ue_prop!(player, "/Script/Engine.PlayerController", "bShowMouseCursor", bool).se
 - Names are snake_case. A leading `K2_` is dropped. Strings are `&str`, arrays are `&[T]`, structs are `&T`, and enums are passed as `i32`.
 - Arguments returned by reference are included in the return value (the return value, then the reference-returned arguments, in order). A function with no return value returns a bool for whether it could be called.
 - For settings that can only be reached through a property, with no function, use `ue_prop!`. The class path can differ per call, such as a path received as an argument.
+- A C++ function that BP can override (BlueprintNativeEvent) runs the BP or Rust override of the object it is called on (the same as when UE calls it from C++).
 - Functions that take soft references, interfaces, or delegates as arguments are not generated. The reason is in `Molt/molt/ue_skipped.txt`.
 - Callable classes are those in the Binding Classes project setting. The default `*` covers all classes from the engine, enabled plugins, and game modules that also exist in the packaged build (editor-only classes are excluded).
 - After you add a UCLASS to your C++, add a plugin, or upgrade the engine, run `molt.GenBindings` in the console before saving the `.rs`. No C++ build is needed. Only right after `ue.rs` changes does cargo take 1 to 2 minutes, once.
@@ -612,6 +629,25 @@ Commands
 - A name used by another class keeps the wasm out (`two commands are named ...`). A name C++ or BP registered first is not overwritten, and LogMolt shows an Error.
 - Commands are not registered in Shipping.
 - Prefix the names with your own project's (the sample uses `sample.`).
+
+### DataAsset
+
+With `PrimaryDataAsset` as the parent, the props become the fields of a Data Asset. Pick the class when you create a Data Asset in the Content Browser.
+
+```rust
+uclass! {
+    pub ItemData : PrimaryDataAsset;
+    props {
+        power: i32 = 5;
+        speed: f32 = 1.5;
+    }
+    fns {}
+}
+```
+
+- Read it with `molt::load::<ItemData>("/Game/Items/DA_Sword")`, then `item.power().get()`.
+- The parent is `PrimaryDataAsset`. `DataAsset` cannot be a parent because a BP cannot inherit from it.
+- Do not point to a Data Asset of a Rust class with a hard reference from the defaults of your own C++ class. Use a soft reference (`TSoftObjectPtr`). In a packaged build, Rust classes are created partway through engine startup, too late for anything loaded in the initial load. References from BPs, maps, `load` during play, and the Asset Manager are in time.
 
 ### Drag and drop reference
 

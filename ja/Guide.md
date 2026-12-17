@@ -472,11 +472,12 @@ fns に下の名前と形で書いた関数は、UE のイベントから呼ば�
 | UE の親クラスを継ぐ | `名前 : 親;` の親に、BP で継げる UE のクラス(`ue.rs` の型) | 親の UE の関数は `self.` でそのまま呼べる |
 | Rust のクラスを継ぐ | 親に、`uclass!` で作った型 | 子に同じ名前の関数が無いイベントは、親の関数が呼ばれる。同じ名前を書くと子の方が呼ばれる。呼ばれるのは 1 つだけ |
 | Rust のクラスを親にして WBP・BP を作る | エディタで、親クラスに Rust のクラスを選ぶ | 見た目は WBP、動きは Rust |
-| 既存の BP を親にして Rust のクラスを作る | `blueprint_parent!` と `uclass!` | BP の部品・変数の既定値・BeginPlay のグラフはそのまま働き、その後に Rust の `begin_play` が呼ばれる |
+| 既存の BP を親にして Rust のクラスを作る | `blueprint_parent!` と `uclass!` | BP の部品・変数の既定値はそのまま働く。BP の BeginPlay などのグラフは、Rust から親の関数を呼んだ所で動く |
 
 - BP で継げないクラス(関数ライブラリなど)を親に書くと、Rust のコンパイルエラーになる
 - Rust のクラスを親にした BP が BeginPlay などのイベントを自分で書くと、BP 同士の親子と同じく、Parent のノードで親を呼ばない限り Rust の関数は動かない。新しく作った BP には UE が Parent のノードを置く。呼んでいないと BP のコンパイルで警告が出る
-- Rust の親の分も動かしたいときは、子の関数から親の関数を呼ぶ。親は、クラスの並びで子より先に書く
+- 親の分も動かしたいときは、子の関数から親の関数を呼ぶ。呼ばなければ親の分は動かない。親が Rust のクラスなら `Brute::begin_play(self.0)`、BP なら `blueprint_parent!` の型の `EnemyBase::begin_play(self.0)`(`begin_play`・`tick`・`end_play`・`draw_hud`)。Rust の親は、クラスの並びで子より先に書く
+- BeginPlay などの順番は、BP 同士の親子と同じく、親を呼んだ所で決まる。Rust の `begin_play` は BP のイベントの上書きとして動くため。BP は Parent のノード、Rust は親の関数を、先頭に置けば親から子へ動く。例えば C++ > BP1 > Rust1 > BP2 > Rust2 で全部が先頭で親を呼ぶなら、BP1 のグラフ → Rust1 → BP2 の Parent より後の節 → Rust2
 - Rust のクラスを親にした WBP は、親のクラスの名前を変える・並びから外すと、親を失う。その状態で保存しない
 - Rust のクラスを親にした BP を置いた物は、形を変える差し替え(props・fns の増減)で、BP の変数に実行中に入った値が既定値に戻る。Rust の props は残る。差し替えをまたいで持ちたい値は props に置く
 - WBP を親にした Rust のクラスは作れない(作っても WBP の部品が出ない)。LogMolt に `parent ... cannot be used: 理由` が出て、そのクラスだけ作られない。逆向きの「Rust のクラスを親にした WBP」を使う
@@ -491,6 +492,12 @@ uclass! {
     props { }
     fns { begin_play(); }
 }
+
+impl Brute {
+    fn begin_play(self) {
+        EnemyBase::begin_play(self.0); // 親の BP の BeginPlay のグラフ。書かなければ動かない
+    }
+}
 ```
 
 - 親の BP は、BP で継げる物なら何でもよい(WBP は除く。Rust のクラスを親にした WBP は別の形で、[UI を作る](#3-ui-を作る)のとおり)
@@ -499,7 +506,16 @@ uclass! {
 - BP の変数は `ue_prop!(self, "<BP のクラスのパス>", "変数名", 型)` で読み書きする
 - 親の BP をコンパイルし直すと、Rust のクラスは作り直され、置いてある物は置き直される
 - パスに BP が無いときは、Rust のクラスは作られず、LogMolt に `parent ... cannot be used: 理由` が出る
-- BP が自分で作った関数とカスタムイベントを Rust から呼ぶ口は無い
+- BP が自分で作った関数とカスタムイベントは `bp_fn!` で呼ぶ。引数は BP の入力の順に値で、戻り値の型は `->` の後に書く。戻り値は BP の出力(複数なら出力の順の組)
+
+```rust
+let score = bp_fn!(self, "/Game/Enemies/BP_EnemyBase", "AddScore", (5, "boss".to_string()) -> i32); // Option<i32>
+bp_fn!(self, "/Game/Enemies/BP_EnemyBase", "Flash", ());                                            // 呼べたかの bool
+```
+
+  - 相手が消えた・関数が無い・引数の数が合わないときは、呼ばずに `None` か `false`。理由は LogMolt に出る
+  - 確かめるのは引数と戻り値の数だけ。型が違っても数が合えば呼ばれ、値が化ける。型は BP の関数に合わせる
+  - 文字列は `String` で渡す
 
 ### UE の関数を呼ぶ
 
@@ -513,6 +529,7 @@ ue_prop!(player, "/Script/Engine.PlayerController", "bShowMouseCursor", bool).se
 - 名前は snake_case で、先頭の `K2_` は取れる。文字列は `&str`、配列は `&[T]`、構造体は `&T`、enum は `i32` で渡す
 - 参照で返す引数は戻り値に入る(戻り値、参照で返す引数の順の組)。戻り値の無い関数は、呼べたかどうかの bool が返る
 - 関数が無くプロパティでしか触れない設定は `ue_prop!`。クラスのパスは、引数で受けた物など、呼ぶたびに違ってよい
+- BP で中身を差し替えられる C++ の関数(BlueprintNativeEvent)は、呼んだ物の BP・Rust の差し替えが動く(UE が C++ から呼ぶときと同じ)
 - ソフト参照・インターフェース・デリゲートを引数に取る関数などは出ない。理由は `Molt/molt/ue_skipped.txt`
 - 呼べるクラスは、プロジェクト設定の Binding Classes の物。既定の `*` は、エンジン・有効なプラグイン・ゲームのモジュールの、パッケージ版にもあるクラスの全部(エディタ専用のクラスは入らない)
 - 自分の C++ に UCLASS を足した・プラグインを足した・エンジンを上げたときは、コンソールで `molt.GenBindings` を流してから `.rs` を保存する。C++ のビルドは要らない。`ue.rs` が変わった直後の 1 回だけ、cargo に 1〜2 分かかる
@@ -613,6 +630,25 @@ uclass! {
 - 別のクラスと同じ名前は、wasm が入らない(`two commands are named ...`)。C++ や BP が先に持つ名前は上書きせず、LogMolt に Error
 - Shipping では登録しない
 - 名前の頭には自分のプロジェクトの物を付ける(見本は `sample.`)
+
+### DataAsset
+
+`PrimaryDataAsset` を親にすると、props がそのまま Data Asset の項目になる。コンテンツブラウザーの Data Asset の作成で、クラスに選ぶ
+
+```rust
+uclass! {
+    pub ItemData : PrimaryDataAsset;
+    props {
+        power: i32 = 5;
+        speed: f32 = 1.5;
+    }
+    fns {}
+}
+```
+
+- 読むときは `molt::load::<ItemData>("/Game/Items/DA_Sword")` で、`item.power().get()` の形
+- 親は `PrimaryDataAsset`。`DataAsset` は BP で継げないので親にできない
+- 自作の C++ のクラスの初期値から、Rust のクラスの Data Asset をハード参照で指さない。ソフト参照(`TSoftObjectPtr`)にする。パッケージ版では Rust のクラスはエンジンの準備の途中でできるので、起動の最初の読み込みで読まれる物には間に合わない。BP・マップ・ゲーム中の `load`・Asset Manager から指す分は間に合う
 
 ### ドラッグとドロップの仕様
 
