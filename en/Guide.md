@@ -616,6 +616,7 @@ uclass! {
 - With `GameInstanceSubsystem`, `WorldSubsystem`, `LocalPlayerSubsystem` or `EngineSubsystem` as the parent, the class becomes a UE subsystem.
 - When they are made: GameInstance and LocalPlayer ones when play starts (PIE or game). World ones for each game and PIE world, never for the editor world. Engine ones after startup, once the wasm is loaded.
 - Get the instance with `molt::subsystem::<ArenaCheats>(self)`. It returns the one in self's world, or None.
+- Rust function libraries (static functions that show in BP with no target) do not exist yet. Put functions that BP should call from anywhere in an Engine subsystem's fns, and call them through a Get Subsystem node (only Engine subsystems also exist in the editor world).
 - When the wasm is swapped, a class whose shape is unchanged is not remade (its props stay). For a class whose shape changed, the old instance is removed and a new one added. The old one gets no `deinitialize`, and the new one starts from `initialize`. In a world already playing, `world_begin_play` is called too.
 - Instances of a class removed from the wasm stay until their owner ends (PIE ends, the editor closes), and do nothing.
 - Only a class that has `tick` ticks, and it stops while the game is paused.

@@ -617,6 +617,7 @@ uclass! {
 - 親に `GameInstanceSubsystem`・`WorldSubsystem`・`LocalPlayerSubsystem`・`EngineSubsystem` を書くと、UE の Subsystem になる
 - 作られる時: GameInstance と LocalPlayer の物は遊び始め(PIE・ゲーム)。World の物はゲームと PIE の World ごとで、エディタの World には作らない。Engine の物は起動して wasm を読んだ後
 - 実物は `molt::subsystem::<ArenaCheats>(self)` で引く。self の World の物が返り、無ければ None
+- Rust の関数ライブラリ(BP に対象なしで出る static 関数)は今は無い。BP からどこでも呼びたい関数は、Engine の Subsystem の fns に置き、Get Subsystem のノードで掴んで呼ぶ(エディタの World でも在るのは Engine の物だけ)
 - wasm を差し替えても、形が同じクラスは作り直さない(props もそのまま)。形が変わったクラスは古い物を外して新しい物を足す。古い物の `deinitialize` は呼ばれず、新しい物は `initialize` から始まる。遊んでいる途中の World なら `world_begin_play` も呼ばれる
 - wasm から消したクラスの実物は、持ち主が終わるまで(PIE の終わり・エディタを閉じる)残り、何もしない
 - `tick` は書いたクラスだけ回り、ゲームの一時停止の間は止まる
