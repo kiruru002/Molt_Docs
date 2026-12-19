@@ -621,7 +621,7 @@ impl Enemy {
 }
 ```
 
-- Each line in `events` becomes the same thing as a BP Event Dispatcher (Died). BP gets the Bind Event, Assign, and Call nodes.
+- Each line in `events` becomes the same thing as a BP Event Dispatcher (Died). In the BP right-click menu, dragging from a pin of that class offers Bind Event to Died, Assign Died, Call Died, and Unbind. For an actor placed in a level, it also appears under Add Event for <placed actor name> in the Level Blueprint.
 - To fire it from Rust, call the function with the same name as the event. It returns true even when nothing is bound, and false if self is gone.
 - To receive it in Rust, use `bind` (`other.bind("Died", *self, "on_enemy_died")`). The rules are the same as Timers and delegates above.
 - Argument types are the same as fns. There is no return value.

@@ -622,7 +622,7 @@ impl Enemy {
 }
 ```
 
-- `events` の 1 行が、BP の Event Dispatchers と同じ物(Died)になる。BP では Bind Event・Assign・Call のノードが出る
+- `events` の 1 行が、BP の Event Dispatchers と同じ物(Died)になる。BP の右クリックのメニューで、そのクラスのピンから引くと Bind Event to Died・Assign Died・Call Died・Unbind が出る。レベルに置いた物は、レベルブループリントの Add Event for <置いた物の名前> にも出る
 - Rust から知らせるのは、イベントと同じ名前の関数。結んだ相手が無くても true、self が消えていれば false
 - Rust で受けるのは `bind`(`other.bind("Died", *self, "on_enemy_died")`)。決まりは上のタイマーとデリゲートと同じ
 - 引数の型は fns と同じ。戻り値は無い
