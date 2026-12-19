@@ -873,6 +873,7 @@ spawn_task(*self, async move {
 | `molt.Dump` | `State.json` に、Rust のクラス(親・親の種類・fns・props・events・options)と、それを継いだ BP(コンパイルの状態)を書く |
 | `molt.Test.PIEStart`・`molt.Test.PIEEnd` | PIE を新しい窓で始める・終える。ログに `molt.Test: PIE started` / `ended` |
 | `molt.Test.Compile <BP のパス>` | BP をコンパイルし直す。ログに `molt.Test: compiled <パス> status=<状態>` |
+| `molt.Test.Options <置いた物の名前> <props の UE の名前>` | 詳細パネルが出す一覧を、同じ作り方で作ってログに出す。`molt.Test: options <名前> = a,b,c` |
 
 ### 設定
 

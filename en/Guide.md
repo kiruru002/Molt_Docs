@@ -872,6 +872,7 @@ These let you run "edit, wait, read the result" without looking at the editor. F
 | `molt.Dump` | Writes `State.json`: the Rust classes (parent, kind of parent, fns, props, events, options) and the Blueprints that inherit them (compile status). |
 | `molt.Test.PIEStart`, `molt.Test.PIEEnd` | Start PIE in a new window, or end it. The log shows `molt.Test: PIE started` / `ended`. |
 | `molt.Test.Compile <BP path>` | Recompiles a Blueprint. The log shows `molt.Test: compiled <path> status=<status>`. |
+| `molt.Test.Options <placed actor label> <UE name of the prop>` | Builds the list the Details panel shows, the same way, and logs it: `molt.Test: options <name> = a,b,c`. |
 
 ### Settings
 
