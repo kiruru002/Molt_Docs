@@ -795,6 +795,17 @@ When the class parent, props, widgets, or fns (the shape) change:
 
 While a file named `.molt-hold` exists directly under the `Molt` folder, saving does not auto-build. When it is deleted, one build runs if there was a save during that time. Use this while rewriting many files in a row (for example, when having AI write code).
 
+### Driving it from scripts or AI
+
+These let you run "edit, wait, read the result" without looking at the editor. Files are written to the project's `Saved/Molt`.
+
+| Entry point | What it does |
+|---|---|
+| `LastReload.json` | Written on every build and swap. One round is done when `seq` has advanced and `result` changes from `building` to `reloaded`, `build_failed`, `apply_failed`, or `tool_missing`. `diagnostics` holds cargo errors and warnings (`location` is file:line:column), and `reinstanced` holds the classes that were reinstanced. |
+| `molt.Dump` | Writes `State.json`: the Rust classes (parent, kind of parent, fns, props) and the Blueprints that inherit them (compile status). |
+| `molt.Test.PIEStart`, `molt.Test.PIEEnd` | Start PIE in a new window, or end it. The log shows `molt.Test: PIE started` / `ended`. |
+| `molt.Test.Compile <BP path>` | Recompiles a Blueprint. The log shows `molt.Test: compiled <path> status=<status>`. |
+
 ### Settings
 
 | Location | Item | Default | Contents |
@@ -863,7 +874,7 @@ Do not edit by hand. The editor writes it to match the wasm at startup and whene
 
 | Item | Editor (PIE, `-game`) | Packaged build |
 |---|---|---|
-| wasm | Reads `game.wasm` at startup; after that, saves swap it. `-game` reads `game.release.wasm`. | The wasm built into the EXE. Does not read wasm files or shape files. |
+| wasm | Reads `game.wasm` at startup; after that, saves swap it. `-game` reads the same file. | The wasm built into the EXE. Does not read wasm files or shape files. |
 | Overlong call | Stopped at 5 seconds by default | Not stopped |
 | Breakpoints | Available in PIE | Not available |
 | Widget name contract check | At WBP compile and at swap | Not done |

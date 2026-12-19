@@ -796,6 +796,17 @@ spawn_task(*self, async move {
 
 `Molt` フォルダーの直下に `.molt-hold` という名前のファイルがある間は、保存しても自動ビルドしない。消すと、その間に保存があったときだけ 1 回ビルドする。続けて何ファイルも書き換える間(AI に書かせるときなど)に使う
 
+### スクリプトや AI から動かす
+
+エディタの画面を見ずに「書き換える → 待つ → 結果を読む」を回すための口。ファイルはプロジェクトの `Saved/Molt` に書く
+
+| 口 | 中身 |
+|---|---|
+| `LastReload.json` | ビルドと差し替えのたびに書く。`seq` が進み、`result` が `building` から `reloaded`・`build_failed`・`apply_failed`・`tool_missing` に変わったら 1 回分が終わり。`diagnostics` に cargo のエラーと警告(`location` はファイル:行:列)、`reinstanced` に置き直したクラス |
+| `molt.Dump` | `State.json` に、Rust のクラス(親・親の種類・fns・props)と、それを継いだ BP(コンパイルの状態)を書く |
+| `molt.Test.PIEStart`・`molt.Test.PIEEnd` | PIE を新しい窓で始める・終える。ログに `molt.Test: PIE started` / `ended` |
+| `molt.Test.Compile <BP のパス>` | BP をコンパイルし直す。ログに `molt.Test: compiled <パス> status=<状態>` |
+
 ### 設定
 
 | 場所 | 項目 | 既定 | 中身 |
@@ -864,7 +875,7 @@ Rust のクラスの形だけを書いたテキスト(`.shape`)。Rust のクラ
 
 | 項目 | エディタ(PIE・`-game`) | パッケージ版 |
 |---|---|---|
-| wasm | `game.wasm` を起動時に読み、その後は保存で差し替わる。`-game` は `game.release.wasm` を読む | EXE に組み込んだ物。ファイルの wasm も形の控えも読まない |
+| wasm | `game.wasm` を起動時に読み、その後は保存で差し替わる。`-game` も同じ | EXE に組み込んだ物。ファイルの wasm も形の控えも読まない |
 | 長すぎる呼び出し | 既定 5 秒で止める | 止めない |
 | 行で止める | PIE で使える | 無い |
 | 部品の名前の契約の照合 | WBP のコンパイル時と、差し替え時 | しない |
