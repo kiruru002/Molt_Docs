@@ -442,6 +442,7 @@ For a writing example, see [Your first class](#your-first-class).
 - Within one class, you cannot write props or fns that become the same name in UE (`set_speed` and `set__speed`, `tick` and `Tick`. UE names are case-insensitive).
 - A wasm that hits either of the two cases above is not loaded, and the previous version keeps running. LogMolt shows `shape could not be read: ...` with the overlapping names.
 - props are written as `name: type = initial value;`. Read with `self.name().get()`, write with `self.name().set(v)`. They are real UE properties: they can be edited in the Details panel, are visible from BP, and are saved in levels, assets, and saves. They do not appear in the BP right-click menu. In a BP whose parent is a Rust class, they appear in the variable list via My Blueprint's gear > Show Inherited Variables, and Get and Set can be dragged in. To read and write from other BPs, write fns that read and write them.
+- Initial values can also be structs, arrays, and maps. Handle props cannot have one and always start as none (None).
 - While a handle is stored in a prop, the object it points to is not removed by GC.
 - A prop with the same name as a parent class prop is not created, and LogMolt shows `hides a property of the parent class`.
 - fns are written as `name(arg: type, ...) -> return type;`. There is one return value. Arguments returned by reference and enum arguments cannot be written. Arguments total up to 32 slots (`Vec3` and `Rot` take 3, `Color` takes 4, others take 1).
@@ -787,6 +788,12 @@ When the class parent, props, widgets, or fns (the shape) change:
 - Timers and delegates move to the new objects. Those for functions removed from fns are unbound, and one Warning line appears.
 - Instances of a class removed from the wasm remain but do nothing (a Warning appears).
 
+| What you change | With the editor open |
+|---|---|
+| Function bodies, props (struct, array, and map types too), fns, `ulibrary!` functions, adding and removing classes, changing the parent | Yes |
+| The C++ side (`MLT_HOST` entry points, your own UCLASS) | Needs a C++ build |
+| Creating event dispatchers, structs, or enums in Rust | Not available ([Not supported](#not-supported)) |
+
 | What happened | What happens |
 |---|---|
 | cargo fails | Nothing is swapped, and the previous behavior continues. The error is in the LogMolt `cargo:` lines and the notification at the bottom right. |
@@ -832,6 +839,8 @@ Not built:
 - Replication and RPC.
 - Map keys of float or struct. Enum arguments in fns, and arguments returned by reference.
 - Delegates with enum or uint8 arguments. No way to unbind a bound delegate.
+- Creating an event dispatcher (a delegate BP can bind to) on a Rust class. Binding to UE and BP delegates works. To notify a BP, call a BP custom event with `bp_fn!` from a Rust class whose parent is that BP.
+- Creating structs or enums in UE from Rust. props and fns can use the UE structs in `ue.rs`, and enums passed as numbers. Make new ones in C++.
 - Key, mouse movement, and hover events on UserWidget.
 - Rust classes whose parent is a WBP.
 - A way to cancel async. Stopping the async clock with the game pause.
