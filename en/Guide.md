@@ -599,6 +599,35 @@ shape.bind("OnComponentBeginOverlap", *self, "on_touch");     // delegate name, 
 - Delegates with enum or uint8 arguments cannot be bound.
 - There is no way to unbind a bound delegate. It unbinds when the other side or the receiver is destroyed. To pause in the meantime, check a flag in props at the top of the receiving function and return. For a button, `set_is_enabled(false)` makes it impossible to press.
 
+### Event dispatchers
+
+```rust
+uclass! {
+    pub Enemy : Actor;
+    props { hp: i32 = 10; }
+    fns { hit(damage: i32); }
+    events {
+        died(score: i32);
+    }
+}
+
+impl Enemy {
+    fn hit(self, damage: i32) {
+        self.hp().set(self.hp().get() - damage);
+        if self.hp().get() <= 0 {
+            self.died(100); // calls everything bound (Broadcast)
+        }
+    }
+}
+```
+
+- Each line in `events` becomes the same thing as a BP Event Dispatcher (Died). BP gets the Bind Event, Assign, and Call nodes.
+- To fire it from Rust, call the function with the same name as the event. It returns true even when nothing is bound, and false if self is gone.
+- To receive it in Rust, use `bind` (`other.bind("Died", *self, "on_enemy_died")`). The rules are the same as Timers and delegates above.
+- Argument types are the same as fns. There is no return value.
+- When a swap changes the shape, bindings made in BP and in Rust remain. Bindings for an event removed from events are dropped.
+- Write it after `fns` and before `commands`.
+
 ### Subsystems and commands
 
 ```rust
@@ -659,6 +688,37 @@ impl Combat {
 - From Rust, call them as plain functions: `Combat::damage(10, 3)`.
 - Also list the library in the class list (`module!`).
 - They cannot be called from outside the game thread (such as functions that run on the AnimBP thread). Such a call does not enter Rust and returns zero values.
+
+### Props chosen from a list
+
+Makes a string prop chosen from a list in the Details panel (UE's GetOptions).
+
+```rust
+molt::options_enum! { pub enum Mode { Easy, Normal, Hard } }
+
+uclass! {
+    pub Stage : Actor;
+    props {
+        mode: Mode = Mode::Normal => options(mode_names);   // held as a Rust enum
+        map: String = "Forest".to_string() => options(map_names);   // held as a string
+    }
+    fns {
+        mode_names() -> Vec<String>;
+        map_names() -> Vec<String>;
+    }
+}
+
+impl Stage {
+    fn mode_names(self) -> Vec<String> { Mode::names() }
+    fn map_names(self) -> Vec<String> { vec!["Forest".into(), "Cave".into()] }
+}
+```
+
+- `=> options(function)` can be put on String props and on `options_enum!` types. Write the function in fns as `name() -> Vec<String>;`.
+- The Details panel calls the function each time it opens to build the list. Changing what the list contains is not a shape change.
+- The value is saved as the name string. BP also sees a string (it can branch with Switch on String).
+- For an `options_enum!` type, `self.mode().get()` returns the enum in Rust. A name not in the list (such as a removed item) reads as the first item.
+- If the function is missing or has the wrong shape, no list appears, and LogMolt shows `options of prop ...`.
 
 ### DataAsset
 
@@ -790,9 +850,9 @@ When the class parent, props, widgets, or fns (the shape) change:
 
 | What you change | With the editor open |
 |---|---|
-| Function bodies, props (struct, array, and map types too), fns, `ulibrary!` functions, adding and removing classes, changing the parent | Yes |
+| Function bodies, props (struct, array, map, and list-choice types too), fns, events, `ulibrary!` functions, adding and removing classes, changing the parent | Yes |
 | The C++ side (`MLT_HOST` entry points, your own UCLASS) | Needs a C++ build |
-| Creating event dispatchers, structs, or enums in Rust | Not available ([Not supported](#not-supported)) |
+| Creating structs or UENUMs in Rust | Not available ([Not supported](#not-supported)) |
 
 | What happened | What happens |
 |---|---|
@@ -809,7 +869,7 @@ These let you run "edit, wait, read the result" without looking at the editor. F
 | Entry point | What it does |
 |---|---|
 | `LastReload.json` | Written on every build and swap. One round is done when `seq` has advanced and `result` changes from `building` to `reloaded`, `build_failed`, `apply_failed`, or `tool_missing`. `diagnostics` holds cargo errors and warnings (`location` is file:line:column), and `reinstanced` holds the classes that were reinstanced. |
-| `molt.Dump` | Writes `State.json`: the Rust classes (parent, kind of parent, fns, props) and the Blueprints that inherit them (compile status). |
+| `molt.Dump` | Writes `State.json`: the Rust classes (parent, kind of parent, fns, props, events, options) and the Blueprints that inherit them (compile status). |
 | `molt.Test.PIEStart`, `molt.Test.PIEEnd` | Start PIE in a new window, or end it. The log shows `molt.Test: PIE started` / `ended`. |
 | `molt.Test.Compile <BP path>` | Recompiles a Blueprint. The log shows `molt.Test: compiled <path> status=<status>`. |
 
@@ -839,8 +899,7 @@ Not built:
 - Replication and RPC.
 - Map keys of float or struct. Enum arguments in fns, and arguments returned by reference.
 - Delegates with enum or uint8 arguments. No way to unbind a bound delegate.
-- Creating an event dispatcher (a delegate BP can bind to) on a Rust class. Binding to UE and BP delegates works. To notify a BP, call a BP custom event with `bp_fn!` from a Rust class whose parent is that BP.
-- Creating structs or enums in UE from Rust. props and fns can use the UE structs in `ue.rs`, and enums passed as numbers. Make new ones in C++.
+- Creating structs or UENUMs in UE from Rust. props and fns can use the UE structs in `ue.rs`. Write list-choice values with `options_enum!` in [Props chosen from a list](#props-chosen-from-a-list) (UE sees a string). Make UENUMs and structs in C++ when you need them.
 - Key, mouse movement, and hover events on UserWidget.
 - Rust classes whose parent is a WBP.
 - A way to cancel async. Stopping the async clock with the game pause.

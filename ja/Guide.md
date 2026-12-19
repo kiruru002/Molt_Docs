@@ -600,6 +600,35 @@ shape.bind("OnComponentBeginOverlap", *self, "on_touch");     // デリゲート
 - enum・uint8 の引数を持つデリゲートは結べない
 - 結んだデリゲートを外す口は無い(相手か受ける物が消えると外れる)。止めたい間は、受ける関数の頭で props の印を見て戻る。ボタンなら `set_is_enabled(false)` で押せなくできる
 
+### イベントディスパッチャー
+
+```rust
+uclass! {
+    pub Enemy : Actor;
+    props { hp: i32 = 10; }
+    fns { hit(damage: i32); }
+    events {
+        died(score: i32);
+    }
+}
+
+impl Enemy {
+    fn hit(self, damage: i32) {
+        self.hp().set(self.hp().get() - damage);
+        if self.hp().get() <= 0 {
+            self.died(100); // 結んだ相手を全部呼ぶ(Broadcast)
+        }
+    }
+}
+```
+
+- `events` の 1 行が、BP の Event Dispatchers と同じ物(Died)になる。BP では Bind Event・Assign・Call のノードが出る
+- Rust から知らせるのは、イベントと同じ名前の関数。結んだ相手が無くても true、self が消えていれば false
+- Rust で受けるのは `bind`(`other.bind("Died", *self, "on_enemy_died")`)。決まりは上のタイマーとデリゲートと同じ
+- 引数の型は fns と同じ。戻り値は無い
+- 差し替えで形が変わっても、BP と Rust で結んだ物は残る。events から消したイベントの分は外れる
+- 書く場所は `fns` の後、`commands` の前
+
 ### Subsystem とコマンド
 
 ```rust
@@ -660,6 +689,37 @@ impl Combat {
 - Rust からはふつうの関数として `Combat::damage(10, 3)` で呼ぶ
 - クラスの並び(`module!`)にも書く
 - ゲームのスレッドの外(AnimBP のスレッドで動く関数など)からは呼べない。呼ばれると Rust に入らず 0 の値を返す
+
+### 一覧から選ぶ props
+
+詳細パネルで、文字列の props を一覧から選ばせる(UE の GetOptions)
+
+```rust
+molt::options_enum! { pub enum Mode { Easy, Normal, Hard } }
+
+uclass! {
+    pub Stage : Actor;
+    props {
+        mode: Mode = Mode::Normal => options(mode_names);   // Rust の enum で持つ
+        map: String = "Forest".to_string() => options(map_names);   // 文字列のまま持つ
+    }
+    fns {
+        mode_names() -> Vec<String>;
+        map_names() -> Vec<String>;
+    }
+}
+
+impl Stage {
+    fn mode_names(self) -> Vec<String> { Mode::names() }
+    fn map_names(self) -> Vec<String> { vec!["Forest".into(), "Cave".into()] }
+}
+```
+
+- `=> options(関数)` は String の props と `options_enum!` の型に付けられる。関数は fns に `名前() -> Vec<String>;` で書く
+- 一覧は詳細パネルが開くたびに関数を呼んで作る。一覧の中身を変えても、形の変更にはならない
+- 値は名前の文字列で保存される。BP からも文字列に見える(Switch on String で分けられる)
+- `options_enum!` の型は、Rust では `self.mode().get()` が enum で返る。一覧に無い名前(消した項目など)は最初の項目として読む
+- 関数が無い・形が違うときは一覧が出ず、LogMolt に `options of prop ...` が出る
 
 ### DataAsset
 
@@ -791,9 +851,9 @@ spawn_task(*self, async move {
 
 | 変える物 | エディタを開いたまま |
 |---|---|
-| 関数の中身、props(構造体・配列・マップの型も)、fns、`ulibrary!` の関数、クラスを足す・消す、親を変える | できる |
+| 関数の中身、props(構造体・配列・マップ・一覧から選ぶ型も)、fns、events、`ulibrary!` の関数、クラスを足す・消す、親を変える | できる |
 | C++ の側(`MLT_HOST` の受け口、自作の UCLASS) | C++ のビルドが要る |
-| イベントディスパッチャー・構造体・enum を Rust で作る | 無い([未対応](#未対応)) |
+| 構造体・UENUM を Rust で作る | 無い([未対応](#未対応)) |
 
 | 起きたこと | どうなるか |
 |---|---|
@@ -810,7 +870,7 @@ spawn_task(*self, async move {
 | 口 | 中身 |
 |---|---|
 | `LastReload.json` | ビルドと差し替えのたびに書く。`seq` が進み、`result` が `building` から `reloaded`・`build_failed`・`apply_failed`・`tool_missing` に変わったら 1 回分が終わり。`diagnostics` に cargo のエラーと警告(`location` はファイル:行:列)、`reinstanced` に置き直したクラス |
-| `molt.Dump` | `State.json` に、Rust のクラス(親・親の種類・fns・props)と、それを継いだ BP(コンパイルの状態)を書く |
+| `molt.Dump` | `State.json` に、Rust のクラス(親・親の種類・fns・props・events・options)と、それを継いだ BP(コンパイルの状態)を書く |
 | `molt.Test.PIEStart`・`molt.Test.PIEEnd` | PIE を新しい窓で始める・終える。ログに `molt.Test: PIE started` / `ended` |
 | `molt.Test.Compile <BP のパス>` | BP をコンパイルし直す。ログに `molt.Test: compiled <パス> status=<状態>` |
 
@@ -840,8 +900,7 @@ spawn_task(*self, async move {
 - レプリケーション・RPC
 - マップのキーに小数・構造体。fns の enum の引数と、参照で返す引数
 - enum・uint8 の引数を持つデリゲート。結んだデリゲートを外す口
-- Rust のクラスにイベントディスパッチャー(BP から結べるデリゲート)を作ること。UE と BP の物に結ぶのはできる。BP へ知らせるときは、BP を親にした Rust のクラスから BP のカスタムイベントを `bp_fn!` で呼ぶ
-- Rust で構造体・enum を UE に作ること。props と fns で使えるのは `ue.rs` にある UE の構造体と、数で渡す enum。新しく要るときは C++ で作る
+- Rust で構造体・UENUM を UE に作ること。props と fns で使えるのは `ue.rs` にある UE の構造体。一覧から選ぶ値は [一覧から選ぶ props](#一覧から選ぶ-props) の `options_enum!` で書く(UE には文字列で見える)。UENUM や構造体が要るときは C++ で作る
 - UserWidget のキー・マウスの移動・ホバーのイベント
 - WBP を親にした Rust のクラス
 - async を取り消す口。async の時計をゲームの一時停止で止めること
