@@ -825,6 +825,7 @@ Not built:
 - Rust classes whose parent is a WBP.
 - A way to cancel async. Stopping the async clock with the game pause.
 - Swapping wasm in packaged builds.
+- Avoiding an engine ensure when an Anim Blueprint or Control Rig compiles. If a BP that uses a Rust class with a native parent depends on one of them, that compile logs an ensure once. Nothing else changes.
 
 ## 5. Building and shipping
 

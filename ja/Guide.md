@@ -826,6 +826,7 @@ spawn_task(*self, async move {
 - WBP を親にした Rust のクラス
 - async を取り消す口。async の時計をゲームの一時停止で止めること
 - パッケージ版での wasm の差し替え
+- Anim Blueprint・Control Rig のコンパイルでの、エンジンの ensure を避ける作り。親がネイティブの Rust のクラスを使う BP がそれらに頼っていると、そのコンパイルで ensure がログに 1 回出る(動きは変わらない)
 
 ## 5. ビルドと配布
 
