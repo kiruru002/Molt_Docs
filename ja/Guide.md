@@ -442,7 +442,7 @@ UE の型との対応(props、fns の引数と戻り値、UE の関数の包み�
 - 型の名前は wasm の中で重ならないこと(別のモジュールの同じ名前も重なる)。見本と同じ名前(Card・Wall など)を付けると、見本のアセットはそのクラスを親にする
 - 1 つのクラスの中で、UE の名前にすると同じになる props・fns は書けない(`set_speed` と `set__speed`、`tick` と `Tick`。UE の名前は大文字と小文字を区別しない)
 - 上の 2 つに当たる wasm は入らず、前の版が動き続ける。LogMolt に `shape could not be read: ...` と、重なった名前が出る
-- props は `名前: 型 = 初期値;`。読むのは `self.名前().get()`、書くのは `self.名前().set(v)`。UE の本物のプロパティで、詳細パネルで編集でき、BP から見え、レベル・アセット・セーブに保存される。BP の右クリックのメニューには出ない。Rust のクラスを親にした BP では、My Blueprint の歯車 > Show Inherited Variables で変数の一覧に出て、ドラッグで Get・Set を置ける。ほかの BP から読み書きするときは、読み書きする fns を書く
+- props は `名前: 型 = 初期値;`。読むのは `self.名前().get()`、書くのは `self.名前().set(v)`。UE の本物のプロパティで、詳細パネルで編集でき、BP から見え、レベル・アセット・セーブに保存される。BP の右クリックのメニューで、そのクラスのピンから引くと Variables > Molt に Get・Set が出る(ほかの BP からも読み書きできる)。Rust のクラスを親にした BP では、My Blueprint の歯車 > Show Inherited Variables で変数の一覧にも出る。BP が使っている props を消すと、その BP は「property ... could not be found」のコンパイルエラーで止まる
 - 初期値は構造体・配列・マップも書ける。ハンドルの props は初期値を書けず、いつも無い(None)から始まる
 - ハンドルの props に入れている間、相手は GC で消えない
 - 親のクラスと同じ名前の props は作られず、LogMolt に `hides a property of the parent class` が出る
