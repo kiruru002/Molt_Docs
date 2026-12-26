@@ -1,8 +1,8 @@
 # Molt Guide
 
-Version: 0.2.0 (UE 5.9, Win64, Wasmtime 51.0.0, wabt 1.0.38)
+Version: 0.4.0 (UE 5.9, Win64, Wasmtime 51.0.0, wabt 1.0.38)
 
-[1. What it does](#1-what-it-does) / [2. Getting started](#2-getting-started) / [3. Building UI](#3-building-ui) / [4. How it works](#4-how-it-works) / [5. Building and shipping](#5-building-and-shipping) / [Appendix: Troubleshooting](#appendix-troubleshooting)
+[1. What it does](#1-what-it-does) / [2. Getting started](#2-getting-started) / [3. Building UI](#3-building-ui) / [4. How it works](#4-how-it-works) / [5. Building and shipping](#5-building-and-shipping) / [Appendix: Find by task](#appendix-find-by-task) / [Appendix: Troubleshooting](#appendix-troubleshooting)
 
 ## 1. What it does
 
@@ -39,8 +39,8 @@ Items not built are listed in [Not supported](#not-supported)
 - Any UE class or BP that a BP can inherit from can be a parent (your own C++ classes too, if they are `Blueprintable`). Among UserWidget classes, only UserWidget itself
 - State can only be stored in props. Rust types cannot have fields. `static` starts from scratch every time the code is swapped
 - Rust is called only from the game thread. A single call is stopped if it takes longer than 5 seconds (default). Time spent in UE calls made from Rust is also counted
-- No replication or RPC
-- Runtime speed does not reach C++. Actors that tick take about 1.7 to 2.5 times as long as C++, and about 0.75 times as long as BP (measured in a Development packaged build). Each UE call adds a fixed cost, so when placing many objects that call UE often in tick, make the frequently called ones use a [dedicated entry point](#calling-c-functions-directly)
+- Runtime speed does not reach C++. Actors that tick take about 1.7 to 2.3 times as long as C++, about the same as BP (measured in a Shipping packaged build). Each UE call adds a fixed cost (about 5 nanoseconds per call in a Shipping packaged build, about 5 times C++). When many objects move the same way, [run them all from one place](#moving-many-objects). Inside the editor, and in packaged builds for UE functions that take structs or arrays, the fixed cost is larger, so make the ones called often in tick use a [dedicated entry point](#calling-c-functions-directly)
+- Rust runs on one thread, the game thread. Threads and SIMD instructions are not available
 - Packaged builds (Development and Shipping) run the wasm embedded in the EXE. Hot swap, stopping on a line, and stopping long calls are not available
 - The plugin does not ship wasm. Rust is needed to build the first wasm
 
@@ -48,44 +48,98 @@ Items not built are listed in [Not supported](#not-supported)
 
 ![Architecture](figures/architecture.svg)
 
-Arrows point from the side that uses something to the side that is used. The two thick lines are the boundary between UE and Rust. Packaged builds include only MoltVM and MoltCore. The wasm is converted to C and built into MoltVM (wasmtime.dll is not included). MoltEd (save watching, swapping, tools) and MoltBP (nodes that show Rust fns in the BP menu) are editor-only
+Arrows point from the side that uses something to the side that is used. The two thick lines are the boundary between UE and Rust. Packaged builds include only MoltVM and MoltCore. The wasm is converted to C and built into MoltVM (wasmtime.dll is not included). MoltEd (save watching, swapping, tools) and MoltBP (nodes that show Rust fns in the BP menu) exist only in the editor and the editor's `-game`
 
 ## 2. Getting started
 
 ### Installation
 
-1. Place the plugin in `<Project>/Plugins/Molt` (enabled by default)
-2. Build the project (for the editor). For a new project, choose C++ when you create it (Games → Blank, Project Defaults set to C++). For a BP-only project, first add one C++ class
-3. Open the editor. A `Molt` folder is created directly under the project, and cargo runs once to create `Molt/game.wasm`. The first cargo run takes 1 to 2 minutes, because the UE function wrapper `ue.rs` is large. From the second run on, it takes about 1 second
+The steps from a clean Windows PC to running Rust classes. Go from the top
 
-You can also place the plugin in another folder and write that folder itself (`.../Molt`) in `AdditionalPluginDirectories` in the `.uproject`. The editor will run this way, since it loads the DLL built by the other project. However, the UE build only searches for plugins in child folders of the location written, so in this form it does not find the plugin. Packaging finishes without an error, but the plugin does not end up in the game EXE (checked with Shipping). For games you ship, use the placement in step 1
+| Who | Steps |
+|---|---|
+| The first person to add Molt to the project | All of 1 to 7 |
+| Someone joining a project that has Molt, who writes Rust | 1 to 3, the build in 5, 6, 7 |
+| People who do not write Rust, and machines that only package | 1, 2, the build in 5, 6, 7 (they run on the checked-in wasm) |
 
-If `LogMolt: loaded at startup` appears in the Output Log, the plugin is loaded. On the first run of a new project, the warning `there is no shared wasm yet` appears before cargo finishes. This is the normal flow. If it does not appear, see [Stuck at installation](#stuck-at-installation)
+**1. Install Unreal Engine**
 
-The `Molt` folder holds all the Rust for this project. The inside of the plugin is not rewritten
+- Install the Epic Games Launcher, then install the same engine version as the project from "Unreal Engine" > "Library"
+
+**2. Install Visual Studio**
+
+- In the Visual Studio Installer, check the workloads "Desktop development with C++" and "Game development with C++", and install
+- This is the same as for any UE C++ project. Skip it if it is already installed
+
+**3. Install Rust (only people who write Rust)**
+
+1. Download `rustup-init.exe` from <https://rustup.rs> and run it. Press Enter (the default) at the prompts
+2. Open a new PowerShell and add the wasm target
+
+```powershell
+rustup target add wasm32-unknown-unknown
+```
+
+3. Check that it is installed. The first prints a version number, the second a list that includes `wasm32-unknown-unknown`
+
+```powershell
+cargo --version
+```
+
+```powershell
+rustup target list --installed
+```
+
+- After installing, close and reopen the editor and the Epic Games Launcher (the location of Rust is read only at startup)
+
+**4. Make it a C++ project (BP-only projects only)**
+
+- In the editor, add one class with "Tools" > "New C++ Class". If the project folder has a `Source` folder, it is already a C++ project, so skip this
+
+**5. Place the plugin and build**
+
+1. Create a `Plugins` folder in the project folder (where the `.uproject` is) and put the whole `Molt` folder in it, so that `<Project>/Plugins/Molt/Molt.uplugin` exists
+2. Right-click the `.uproject`, choose "Generate Visual Studio project files", and open the `.sln` in Visual Studio
+3. Set the configuration to `Development Editor` and build
+
+- The plugin is enabled by default. Pointing to another folder with `AdditionalPluginDirectories` leaves it out of the package
+- Double-clicking the `.uproject` and answering "Yes" to the rebuild prompt does the same
+
+**6. Open the editor**
+
+- A `Molt` folder is created under the project, and cargo builds `Molt/game.wasm` (1 to 2 minutes the first time, about 1 second after that). The progress shows at the bottom right
+- A machine without Rust builds nothing and loads the checked-in `Molt/game.wasm`
+
+**7. Check that it runs**
+
+- Open "Window" > "Output Log" and filter by `LogMolt`. A machine with Rust shows `LogMolt: loaded at startup`
+- If it does not appear, see [Stuck at installation](#stuck-at-installation)
+
+The `Molt` folder holds all the Rust for this project (the plugin itself is not rewritten)
 
 | Item | What it is | Version control |
 |---|---|---|
-| `Cargo.toml` | Workspace definition. Copied once at first, then it is yours. You may add crates (not overwritten when the plugin is upgraded) | Check in |
-| `game` | Your game crate. Write classes here. This becomes the wasm | Check in |
-| `sample`・`molt` | Sample crates and the Rust-side entry point (includes `ue.rs`, the UE function wrapper) | Check in. Overwritten when the plugin is upgraded, so do not edit |
-| `game.wasm`・`game.shape` | The wasm used by everyone, and the shape reference file ([Shape files](#shape-files)) | Check in |
-| `game.release.wasm` | Wasm for shipping (optimized; see [Packaging steps](#packaging-steps)) | Check in |
+| `Cargo.toml`, `game` | The workspace, and the crate where you write your classes | Check in |
+| `sample`, `molt` | Samples and the Rust-side entry point. Overwritten when the plugin is upgraded | Check in. Do not edit |
+| `game.wasm`, `game.shape` | The wasm everyone uses and the [shape file](#shape-files) | Check in |
+| `game.release.wasm`, `game.shipping.wasm`, `game.release.hash` | The shipping wasm (a separate one for Shipping) and the fingerprint of its sources ([Packaging steps](#packaging-steps)) | Check in |
 | `target` | cargo output | Do not check in |
 
-The sample source is in `Molt/sample/src`. It is included in `game` and built into the same wasm. The levels and WBPs are in the plugin's Content (turn on "Show Plugin Content" in the Content Browser settings to see them)
+A project that also edits the plugin's Rust (`molt`) can read the plugin's copy directly instead of copying it
 
-| Sample | Source | GameMode | Level | WBP |
-|---|---|---|---|---|
-| Conveyor (the smallest class) | `lib.rs` | | | |
-| Shape Rush (one full game) | `arena.rs` | `ArenaMode` | `/Molt/ShapeRush/L_ShapeRush` | `/Molt/ShapeRush/WBP_ScoreBoard` |
-| UI Playground (UMG events) | `playground.rs` | `PlaygroundMode` | `/Molt/UIPlayground/L_UIPlayground` | `/Molt/UIPlayground/WBP_Playground` |
-| Class Gallery (one class at a time, for each class that can be a parent) | `gallery.rs`・`blueprint_parent.rs` | `BP_GalleryMode` (BP with `GalleryMode` as its parent) | `/Molt/ClassGallery/L_ClassGallery` | |
+- In `Molt/molt/Cargo.toml`, write `path = "../../Plugins/Molt/Rust/molt/src/lib.rs"` under `[lib]`, and delete `Molt/.molt-plugin-version`
+- Keep only `src/ue.rs` and `ue_skipped.txt` in `Molt/molt` (they are exported for this project). Saving a `.rs` on the plugin side swaps the code in the same way
+- Use this only when the plugin is in the project's `Plugins` folder (a plugin installed on the engine side has a different path on each machine)
 
-- Shape Rush and UI Playground work even if nothing is placed in the level. Switching is done by GameMode only. Class Gallery runs with the bundled level. Its GameMode is a BP, and it selects the player controller, pawn, and HUD using the BP defaults
-- Samples work while `game` includes them (`sample::with_classes!` in `game/src/lib.rs`). After you remove them, only the class shells remain and they do not run. The assets are not broken
+The sample source is in `Molt/sample/src`. The levels and WBPs are in the plugin's Content (visible with "Show Plugin Content")
 
-The `UnrealEditor.exe` in the commands below is in the engine's `Engine\Binaries\Win64` folder. `<.uproject>` is the full path of the project file. Close the editor before running the commands
+| Sample | Source | GameMode | Level |
+|---|---|---|---|
+| Shape Rush (one full game) | `arena.rs` | `ArenaMode` | `/Molt/ShapeRush/L_ShapeRush` |
+| UI Playground (UMG events) | `playground.rs` | `PlaygroundMode` | `/Molt/UIPlayground/L_UIPlayground` |
+| Class Gallery (classes that can be a parent) | `gallery.rs`, `blueprint_parent.rs` | `BP_GalleryMode` | `/Molt/ClassGallery/L_ClassGallery` |
+
+In the commands below, `UnrealEditor.exe` is in the engine's `Engine\Binaries\Win64`, and `<.uproject>` is the full path of the project file. Close the editor before running them
 
 ### Shape Rush
 
@@ -412,7 +466,7 @@ The flow when "Click me" in UI Playground is pressed. Rust reads and writes the 
 
 - From UE's side, each Rust fn is a real UE function. BP, timers, and delegates call them without knowing the other side is Rust.
 - Wasm swaps and one step of async happen at the start of a frame. A swap never happens in the middle of a Rust function.
-- Handles are not raw pointers. Calling with the handle of a destroyed object does not crash. It returns false / None / 0, and the reason appears in LogMolt. If received as `Option<T>`, a destroyed object becomes None.
+- Handles are not raw pointers. Calling with the handle of a destroyed object does not crash. It returns false / None / 0. Outside Shipping builds, a Warning then appears in LogMolt ([Calls do nothing](#calls-do-nothing)). If received as `Option<T>`, a destroyed object becomes None.
 - To reinterpret a type, check it first: `obj.cast::<T>()` goes to a `uclass!` type, and `obj.cast_ue::<T>()` goes to a UE class. To pass "nothing", use `Object::NULL`.
 
 Mapping to UE types (the same for props, fn arguments and return values, and wrappers of UE functions)
@@ -420,13 +474,14 @@ Mapping to UE types (the same for props, fn arguments and return values, and wra
 | Rust | UE |
 |---|---|
 | `bool` | bool |
-| `i32` | int32, uint8, int8, int16, uint16, enum (passed as a number) |
+| `i32` | int32, uint8, int8, int16, uint16, integers whose enum is unknown, and bit-flag enums |
 | `i64` | int64, uint32, uint64 |
 | `f32` / `f64` | float / double |
 | `String` | FString, FName, FText (decided by the other side's type. Rust props are FString) |
 | `Vec3` / `Rot` / `Color` | FVector / FRotator (degrees) / FLinearColor |
 | `Actor` and other handles, `Option<handle>` | UObject pointer, weak reference |
 | Structs in `ue.rs` (`HitResult`, `Vector2D`, etc.) | USTRUCT (types that cannot be passed, editor-only types, and removed fields are not included) |
+| Enums in `ue.rs` (`ECollisionChannel`, etc.) | UENUM (passed by value) |
 | `Vec<T>` | TArray, TSet (TSet order is the order inside UE) |
 | `HashMap<K, V>` | TMap (keys are integers, bool, strings, and handles only) |
 
@@ -445,7 +500,7 @@ For a writing example, see [Your first class](#your-first-class).
 - Initial values can also be structs, arrays, and maps. Handle props cannot have one and always start as none (None).
 - While a handle is stored in a prop, the object it points to is not removed by GC.
 - A prop with the same name as a parent class prop is not created, and LogMolt shows `hides a property of the parent class`.
-- fns are written as `name(arg: type, ...) -> return type;`. There is one return value. Arguments returned by reference and enum arguments cannot be written. Arguments total up to 32 slots (`Vec3` and `Rot` take 3, `Color` takes 4, others take 1).
+- fns are written as `name(arg: type, ...) -> return type;`. There is one return value. Arguments returned by reference and arguments of an `options_enum!` type cannot be written. Arguments total up to 32 slots (`Vec3` and `Rot` take 3, `Color` takes 4, others take 1).
 
 fns written with the names and shapes below are called from UE events. Others become functions that UE can call (BP nodes, timers, delegates). They appear in the BP right-click menu and are added or removed as soon as you save. A fn with the same name as a function of the UE parent class is called from that parent function's entry.
 
@@ -475,6 +530,7 @@ There are two directions.
 | Make a Rust class with an existing BP as parent | `blueprint_parent!` and `uclass!` | The BP's widgets and variable defaults work as they are. The BP's BeginPlay and other graphs run where Rust calls the parent function |
 
 - Writing a class that a BP cannot inherit from (a function library, ...) as the parent is a Rust compile error. Make function libraries with `ulibrary!` ([Function libraries](#function-libraries)).
+- A Rust class inherits the class specifiers of its parent, as a BP child does (Config, which reads values from ini files; NotPlaceable, which keeps it out of levels; ...). With a Config parent, values written in the section of the Rust class itself, `[/Script/MoltGame.Name]`, are read too. Values missing from that section come from the parent. Rust props are not read from ini files.
 - When a BP with a Rust class as parent writes its own BeginPlay or other event, the Rust function does not run unless the BP calls the parent with a Parent node, just like a BP child of a BP. UE places the Parent node in a newly created BP. Without it, compiling the BP shows a warning.
 - To also run the parent's part, call the parent function from the child function. If you do not, the parent's part does not run. For a Rust parent, write `Brute::begin_play(self.0)`. For a BP parent, use the `blueprint_parent!` type: `EnemyBase::begin_play(self.0)` (`begin_play`, `tick`, `end_play`, `draw_hud`). A Rust parent is written before the child in the class list.
 - As between BPs, the order of BeginPlay and other events is set by where the parent is called, because Rust's `begin_play` runs as an override of the BP event. Put the Parent node (BP) or the parent function call (Rust) first, and they run from parent to child. For example, with C++ > BP1 > Rust1 > BP2 > Rust2 where each calls its parent first: BP1's graph → Rust1 → BP2's nodes after its Parent node → Rust2.
@@ -522,18 +578,30 @@ bp_fn!(self, "/Game/Enemies/BP_EnemyBase", "Flash", ());                        
 You can call UE functions exposed to BP as Rust functions (`Molt/molt/src/ue.rs`. Do not edit by hand).
 
 ```rust
-let (found, hit) = KismetSystemLibrary::line_trace_single(*self, start, end, 0, false, &ignore, 0, false, Color::WHITE, Color::WHITE, 0.0);
+let (found, hit) = KismetSystemLibrary::line_trace_single(*self, start, end, ETraceTypeQuery::TraceTypeQuery1, false, &ignore, EDrawDebugTrace::None, false, Color::WHITE, Color::WHITE, 0.0);
 ue_prop!(player, "/Script/Engine.PlayerController", "bShowMouseCursor", bool).set(true);
 ```
 
-- Names are snake_case. A leading `K2_` is dropped. Strings are `&str`, arrays are `&[T]`, structs are `&T`, and enums are passed as `i32`.
+- Names are snake_case. A leading `K2_` is dropped. Strings are `&str`, arrays are `&[T]`, structs are `&T`, and enums are passed as the enums in `ue.rs` (`i32` when the enum is unknown).
 - Arguments returned by reference are included in the return value (the return value, then the reference-returned arguments, in order). A function with no return value returns a bool for whether it could be called.
 - For settings that can only be reached through a property, with no function, use `ue_prop!`. The class path can differ per call, such as a path received as an argument.
+- `ue_prop!` reads and writes any C++ UPROPERTY, even one not exposed to BP (including Config-only ones). For DeveloperSettings values, get the class default object with `load` and pass it (`load::<Object>("/Script/<Module>.Default__<Class>")`). Writing changes only the value in memory; it is not saved to the ini.
 - A C++ function that BP can override (BlueprintNativeEvent) runs the BP or Rust override of the object it is called on (the same as when UE calls it from C++).
 - Functions that take soft references, interfaces, or delegates as arguments are not generated. The reason is in `Molt/molt/ue_skipped.txt`.
+- Whether a function can be called depends on whether it is visible to UE reflection, not on whether it uses templates. UFUNCTIONs and functions made in BP are visible, and TArray, TSet, and TMap arguments are passed as the types in the type mapping table in [Event and data flow](#event-and-data-flow). BP functions called with `bp_fn!` follow the same rule.
+- C++ functions that are not UFUNCTIONs cannot be called. Mark them UFUNCTION(BlueprintCallable), or wrap them in a [dedicated entry](#calling-c-functions-directly). Dedicated entries cannot carry arrays or maps.
+- Functions whose TMap key is a struct (`FVector`, `FGameplayTag`, and so on) are not generated. BP functions that use a struct as a Map key cannot be called with `bp_fn!` either.
 - Callable classes are those in the Binding Classes project setting. The default `*` covers all classes from the engine, enabled plugins, and game modules that also exist in the packaged build (editor-only classes are excluded).
-- After you add a UCLASS to your C++, add a plugin, or upgrade the engine, run `molt.GenBindings` in the console before saving the `.rs`. No C++ build is needed. Only right after `ue.rs` changes does cargo take 1 to 2 minutes, once.
-- To narrow the list, remove `*` and list entries in the form `/Script/Engine.KismetMathLibrary`.
+- Structs and enums used by UE functions, plus this project's ones that BP can use as variables (BlueprintType), are written and can be the types of props and fns. This project's ones (game modules, plugins in the project's Plugins folder, and structs and enums made in the editor) go to `ue_project`; engine ones go to `ue.rs` in `molt`. For engine ones that no function uses, list them in Binding Classes (`/Script/Engine.AlphaBlend`). Enum props and fns show that enum's dropdown in BP.
+- In your game's Rust, `use ue_project::*;` brings in both this project's types and everything in `molt`.
+- Enum entries in `ue.rs` keep their UE names (`ECollisionChannel::ECC_Pawn`). Symbols a Rust name cannot have become `_`, non-ASCII characters become their code points (`u30B9_u30C6`), and names that clash with keywords get a trailing `_`. Entries whose fixed names clash all get their value appended (`Wide_Shot_5`, `Wide_Shot_6`). Names do not depend on the entry order, so adding an entry in C++ does not change existing names (adding a clashing entry changes them, and the Rust compile stops). Use `value()` for the UE value, `from_value()` to go back, and `i32::from(value)` where an `i32` is needed. A value `ue.rs` does not know (an entry just added in C++) reads as the first entry.
+- Structs and enums made in the editor (User Defined Struct, User Defined Enum) are written with the names given in the editor. Field names are snake_case. Fields whose names collide after fixing all get a mark made from their internal names (`hit_points_7eb9`).
+- When this project's types change, the editor rewrites `ue_project` and builds. It looks at startup, after Live Coding, and when a struct or enum asset is saved. The names of the changed types appear at the bottom right and in the log (LogMolt). If Rust uses a field that is gone, that build stops (the old behavior stays). Only `ue_project` and what depends on it are rebuilt, in under a second.
+- After you add a plugin, upgrade the engine, or change Binding Classes, run `molt.GenBindings` in the console. No C++ build is needed. Only right after `ue.rs` changes does cargo take 1 to 2 minutes, once.
+- `molt.GenBindings` writes the classes of the modules that are loaded when you run it. If more modules are loaded because of windows you opened or features you turned on, `ue.rs` can gain a few classes on each run (platform settings, engine test classes, and so on). The extra classes do no harm, but they show up as a diff in version control. If no type you need was added, you can revert `ue.rs` and `ue_skipped.txt`.
+- In a workspace made by a version without `ue_project`, add `ue_project = { path = "../ue_project" }` to `[dependencies]` in `game/Cargo.toml`.
+- Structs and enums made in the editor that only Rust uses are not packaged unless some asset refers to them (not verified). Put their folder in Directories to Always Cook.
+- To narrow the list, remove `*` and list entries in the form `/Script/Engine.KismetMathLibrary`. Structs and enums can be listed the same way (`/Script/Engine.HitResult`).
 
 Entry points for creating and finding
 
@@ -563,7 +631,7 @@ Assets and Blueprint classes are written by the location and name they have in t
 
 ### Calling C++ functions directly
 
-Functions in `ue.rs` go through reflection, so they cost about twice as much as the dedicated entry point (about 70 ns per call in the packaged build, not counting the function body). Call functions that run many times per tick, and C++ functions not exposed to BP, directly through the dedicated entry point. Write the same name and type on the C++ and Rust sides, one line each.
+Call C++ functions not exposed to BP, and functions that run many times per tick, directly through the dedicated entry point. Write the same name and type on the C++ and Rust sides, one line each. In the editor, functions in `ue.rs` go through reflection, so the dedicated entry point is lighter. In packaged builds, a dedicated entry point is built as a plain call to the C++ function (only entry points that carry a `String` take the same path as in the editor).
 
 ```cpp
 // .cpp of the game module. Add MoltCore to the Build.cs dependencies
@@ -594,9 +662,9 @@ shape.bind("OnComponentBeginOverlap", *self, "on_touch");     // delegate name, 
 
 - Both bind by function name, so they remain when the wasm is swapped. The return value is whether the binding succeeded.
 - A timer calls a function in its own fns that takes no arguments and returns nothing. If there is none, the timer is not set, false is returned, and LogMolt shows `set_timer failed ...`. Setting a timer on the same function again replaces the previous one.
-- A delegate calls a function in fns whose arguments match the delegate's in order and type. If they do not match, it is not bound, and LogMolt shows `bind failed: delegate -> function: reason`.
+- A delegate calls a function in fns whose arguments match the delegate's in order. Write the types from the table in [Mapping to UE types](#event-and-data-flow) (an enum is the enum in `ue.rs` or `i32`, uint8 is `i32`, FName and FText are `String`). If they do not match, it is not bound, and LogMolt shows `bind failed: delegate -> function: reason`.
 - Binding the same pair twice still calls the function only once.
-- Delegates with enum or uint8 arguments cannot be bound.
+- An RPC fn (`server` and so on) can only be bound to a delegate whose arguments also have the same memory layout. When there is an enum class, a uint8 or enum received as `i32`, an FName or an FText, receive it in an ordinary fn and call the RPC from there.
 - There is no way to unbind a bound delegate. It unbinds when the other side or the receiver is destroyed. To pause in the meantime, check a flag in props at the top of the receiving function and return. For a button, `set_is_enabled(false)` makes it impossible to press.
 
 ### Event dispatchers
@@ -688,6 +756,46 @@ impl Combat {
 - From Rust, call them as plain functions: `Combat::damage(10, 3)`.
 - Also list the library in the class list (`module!`).
 - They cannot be called from outside the game thread (such as functions that run on the AnimBP thread). Such a call does not enter Rust and returns zero values.
+
+### Replication and RPC
+
+```rust
+uclass! {
+    pub Ship : Pawn, replicated;
+    props {
+        hp: i32 = 100 => replicated(notify = on_hp);
+        ammo: i32 = 30 => replicated(owner_only);
+    }
+    fns {
+        on_hp(old: i32);
+        press_fire();
+        server fire(dir: Vec3) => validate(can_fire);
+        multicast unreliable spark(at: Vec3);
+        client you_died();
+    }
+}
+
+impl Ship {
+    fn on_hp(self, old: i32) { /* ... */ }
+    fn press_fire(self) { molt::rpc!(self.fire(Vec3::new(1.0, 0.0, 0.0))); }
+    fn can_fire(self, dir: Vec3) -> bool { dir.length() <= 1.0 }
+    fn fire(self, dir: Vec3) { /* ... */ }
+    fn spark(self, at: Vec3) { /* ... */ }
+    fn you_died(self) { /* ... */ }
+}
+```
+
+- `replicated` on the class line makes an Actor or ActorComponent replicate by default (Replicates). An Actor also uses the registered list for the Objects added to it (bReplicateUsingRegisteredSubObjectList).
+- `=> replicated` on a prop sends it from the server. The condition in `replicated(condition)` is one of `none`, `initial_only`, `owner_only`, `skip_owner`, `simulated_only`, `autonomous_only`, `simulated_or_physics`, `initial_or_owner`, `replay_or_owner`, `replay_only`, `skip_replay`, `never`.
+- `notify = function` is called on the receiving side when an arriving value differs. Write it in fns as `on_hp()`, or `on_hp(old: i32)` to receive the previous value. It is not called on the server for a value the server set itself.
+- `server`, `client` or `multicast` at the head of a fn makes it an RPC. By default it is resent until it arrives (Reliable). Add `unreliable` to send it once. An RPC cannot return a value.
+- Send from Rust with `molt::rpc!(self.fire(dir))`, or `molt::rpc!(Ship::fire(ship, dir))` for an object of another type or outside its impl. Calling `self.fire(dir)` directly runs the body right there and sends nothing. A call from BP is sent.
+- `=> validate(function)` runs on the receiving server before the body. If it returns false, the body is not called and the sending client is disconnected.
+- A client can send a server RPC only on objects it owns (its Pawn, its PlayerController, or what was given to it with set_owner). This is UE's rule.
+- A class whose parent is `Object` and that has `replicated` travels with its owning Actor or ActorComponent. On the server, make it with `new_object::<T>(owner)` and add it with `molt::add_replicated_sub_object(owner, obj)`. Its RPCs go through the owner's connection.
+- In a project that uses the Push Model, a prop's `set` still tells UE the value changed.
+- When PIE runs several players in one editor, each player from the second on gets its own Rust statics (as in a packaged game, the server and clients do not share them). Only the first player stops at breakpoints.
+- While a networked PIE is running, a save that changes a class's shape waits until PIE ends (shown at the bottom right). A change inside function bodies applies at once.
 
 ### Props chosen from a list
 
@@ -790,9 +898,12 @@ spawn_task(*self, async move {
 });
 ```
 
-- `spawn_task(owner, async ...)`, `delay(seconds).await`, `next_frame().await`. There is no way to cancel. A task whose owner is gone is discarded.
+- `spawn_task(owner, async ...)`, `delay(seconds).await`, `delay_real(seconds).await`, `next_frame().await`. There is no way to cancel. A task whose owner is gone is discarded.
 - Hot swap and rebuilding the Rust after it stops drop all tasks. The number dropped is shown as a Warning. `begin_play` is not called again afterward, so for tasks that must not be lost, start them again on each trigger (event or timer).
-- The clock is app time. It does not stop when the game is paused.
+- `delay` waits in game time. Like `set_timer`, it stops while the game is paused and follows Global Time Dilation. After moving to another level, it waits only for the seconds that were left.
+- `delay_real` waits in real time. It keeps going while the game is paused, so use it for effects on a pause screen.
+- `next_frame` keeps going while the game is paused.
+- When the owner is not in a game world (an EngineSubsystem, or a level being edited), `delay` also waits in real time.
 
 | Macro | What it does |
 |---|---|
@@ -802,9 +913,154 @@ spawn_task(*self, async move {
 | `changed!(obj, "name", value)` | Writes to the log only when the value changes. |
 | `trace!(expr)` | Writes "expr = value" to the log and returns the value as is. |
 
-Profiling: in the console, `molt.Profile 1` (turn off with `0`). For each function it shows the time spent in Rust and the time spent in UE functions called from Rust. `molt.Profile dump` writes the table to the log and to CSV in `Saved/Profiling/Molt`. With the launch argument `-MltProfile`, the table is written at exit (same in packaged builds. The Shipping CSV goes to `%LOCALAPPDATA%\<project name>\Saved\Profiling\Molt`). To time part of a function, use `molt::scope!("name");` (do not put it in an inner loop that runs tens of thousands of times).
+Profiling: in the console, `molt.Profile 1` (turn off with `0`). For each function it shows the time spent in Rust and the time spent in UE functions called from Rust. In packaged builds, calls that are built as plain calls (dedicated entry points, `location()`, reading and writing props, and so on) are counted on the Rust side. `molt.Profile dump` writes the table to the log and to CSV in `Saved/Profiling/Molt`. With the launch argument `-MltProfile`, the table is written at exit (same in packaged builds. The Shipping CSV goes to `%LOCALAPPDATA%\<project name>\Saved\Profiling\Molt`). To time part of a function, use `molt::scope!("name");` (do not put it in an inner loop that runs tens of thousands of times).
 
-Running `cargo test` in the `Molt` folder tests the game logic without UE. Since it compiles all of molt, the first run right after `ue.rs` changes takes 1 to 2 minutes. Rules that do not touch UE (calculation, judgment, surface data) can be split into a separate crate that does not depend on molt, and run with `cargo test -p name` to skip the wait.
+### Moving many objects
+
+Calculation inside Rust is not far from C++. The cost is the crossing between UE and Rust: each object with a tick adds one crossing per frame. When many objects move the same way (flocks, bullets, enemy AI), do not give each one a tick. Run them all from the tick of one manager (a GameMode, a WorldSubsystem, or a manager actor)
+
+```rust
+uclass! {
+    pub Swarm : WorldSubsystem;
+    props {
+        ants: Vec<Actor> = Vec::new();
+    }
+    fns { tick(dt: f32); }
+}
+
+impl Swarm {
+    fn tick(self, dt: f32) {
+        let ants = self.ants().get();
+        let moved: Vec<Vec3> = molt::locations(&ants).into_iter().map(|at| at + Vec3::new(100.0 * dt as f64, 0.0, 0.0)).collect();
+        molt::set_locations(&ants, &moved);
+    }
+}
+```
+
+- `molt::locations(&objects)` reads every location in one call. Objects that are gone read as `Vec3::ZERO`
+- `molt::set_locations(&objects, &locations)` writes them in one call. It moves as many as the shorter list and skips objects that are gone. It returns how many it moved. It moves them the same way as `set_location` (no sweep)
+- Calling `location()` and `set_location()` one by one is already much faster once the ticks are gathered in one place. The batch calls are the extra step on top
+- The moved objects do not write a tick (a class without `tick` in fns is not put on UE's Tick)
+- The sample is `ArenaMode::move_chasers` in Shape Rush
+- Work that runs a heavy calculation tens of thousands of times per frame, such as path finding or nearest-neighbor search, belongs in C++ using UE's threads (`ParallelFor` and others). Expose it as a [dedicated entry point](#calling-c-functions-directly) or a UFUNCTION and call it once per frame with the whole list. Rust only runs on the game thread
+- Do not turn on SIMD instructions (`target-feature=+simd128`). The packaged build's conversion (wasm2c) cannot build SIMD wasm
+
+### Writing tests
+
+A test is a piece of code that records "when I do this, that should happen". Running `cargo test` in the `Molt` folder checks all of them again without starting UE. What it checks is the rules written in Rust (calculation, judgment, how values change). The fake host `molt::mock` stands in for UE
+
+For the `Spinner` in [Your first class](#your-first-class), write this at the bottom of the same file
+
+```rust
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use molt::{mock, Handle, Value};
+
+    const SET_ROTATION: &str = "/Script/Engine.Actor::K2_SetActorRotation";
+
+    // One tick turns it by speed × dt
+    #[test]
+    fn tick_turns_by_speed_times_dt() {
+        // Arrange: empty the fake world and put one Spinner in it
+        mock::reset();
+        let spinner = Spinner::from_raw(mock::spawn_of("Spinner"));
+        spinner.speed().set(90.0);
+        // Act
+        spinner.tick(0.5);
+        // Assert: the rotation handed to UE is 45 degrees
+        let call = mock::calls().into_iter().find(|call| call.0 == SET_ROTATION).unwrap();
+        assert_eq!(Rot::read(&call.2), Rot::new(0.0, 45.0, 0.0));
+    }
+}
+```
+
+- The shape is "arrange, act, assert". When an `assert!` or `assert_eq!` fails, the name of the test and the failing line are printed
+- Write the promise the test keeps as a one-line comment above it. Write tests for promises that hurt when broken and are hard to notice. Things that are obvious from the code (an initial value is stored as is, and so on) do not need one
+- Code inside `#[cfg(test)]` does not go into the wasm
+- Run with `cargo test` (everything), `cargo test -p game` (one crate) or `cargo test tick_turns` (only the names that contain the word)
+- Since it compiles all of molt, the first run right after `ue.rs` changes takes 1 to 2 minutes. Rules that do not touch UE (calculation, judgment, surface data) can be split into a separate crate that does not depend on molt, and run with `cargo test -p name` to skip the wait
+- Longer samples are at the bottom of `sample/src/arena.rs` (Shape Rush) and `sample/src/playground.rs` (UI Playground)
+
+| Tool in `molt::mock` | What it does |
+|---|---|
+| `mock::reset()` | Empties the fake world. Call it at the start of each test |
+| `mock::spawn()`, `mock::spawn_of("TypeName")` | Makes one object and returns its handle. Give it a type with `Spinner::from_raw(handle)`. Objects that go through `cast::<T>()` are made with `spawn_of` |
+| `mock::destroy(handle)` | Removes the object. `is_valid()` is false from then on |
+| `mock::set_time(seconds)` | Sets the clock. The rest of a `delay` runs when `molt::task::poll_tasks()` is called after that |
+| `mock::set_paused(true)` | Acts as if the game is paused. Meanwhile, `set_time` only advances `delay_real` |
+| `mock::set_key("W", true)` | Treats the key as pressed or released |
+| `mock::set_return("ClassPath::FunctionName", &[slots])` | Decides what a UE function returns. Functions without one return 0 |
+| `mock::calls()` | The record of the UE functions that were called (ClassPath::FunctionName, target, argument slots). Read an argument with `Type::read(&slots)` |
+| `mock::logs()`, `watches()`, `timers()`, `binds()` | The record of logged lines, `watch!` values, timers that were set and delegates that were bound |
+| `mock::alive_of("Class")` | The objects made with that name that are still alive |
+
+The fake world holds only objects, locations, props and the record of called functions
+
+| Thing | In the fake world |
+|---|---|
+| props | Readable and writable. The initial values written in `uclass!` are not applied; they start from 0 or empty. Set the values a test needs in the test |
+| Location (`location`, `set_location`) | Readable and writable |
+| UE functions | Only recorded; nothing happens. The return value is the `set_return` value or 0. `K2_DestroyActor` really removes the object and `new_object` really makes one |
+| `spawn`, `add_component`, `load`, widgets | A handle is made. It has no content (no mesh, no look) |
+| `begin_play`, `tick`, events | Not called automatically. Call the function directly from the test (`runner.on_touch(...)`) |
+| Timers and delegates | Only recorded. They are not called when the time comes |
+| Collision, physics, BP, Subsystems, networking | None. Decide the answer UE would give with `set_return` |
+
+### Running tests inside UE
+
+The fake world of `cargo test` has no tick and no collision. Promises that only the real UE can check (it moves in tick, a trace hits a wall, a timer fires, the initial values of `uclass!` are applied) go into tests that run inside UE
+
+For the `Spinner` in [Your first class](#your-first-class), write this in the same file
+
+```rust
+// editor_only! and the #[cfg(debug_assertions)] in with_classes! keep this out of packages
+molt::editor_only! {
+    use molt::{spawn, UeTest, Vec3};
+
+    uclass! {
+        pub SpinnerChecks : UeTest;
+        props {}
+        fns {
+            spinner_turns_in_a_real_tick();
+        }
+    }
+
+    impl SpinnerChecks {
+        // One real tick turns it by speed × dt
+        fn spinner_turns_in_a_real_tick(self) {
+            // Arrange: put a Spinner in the same world as this test (speed is the initial 90)
+            let spinner = spawn::<Spinner>(*self, Vec3::ZERO).expect("spinner");
+            // Act: advance the world by one frame of 0.1 s
+            self.step(0.1);
+            // Assert: it turned 9 degrees
+            let yaw = spinner.get_actor_rotation().yaw;
+            assert!((yaw - 9.0).abs() < 0.01, "yaw is {yaw}");
+        }
+    }
+}
+
+sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
+```
+
+- Every fn without arguments and without a return value, in a class whose parent is `UeTest`, becomes one test
+- For each test an empty world is made, one instance of the class is placed in it, and the function is called once. The world is thrown away afterwards, so nothing from the previous test remains
+- Pass `*self` as the ctx of `spawn`. The object is placed in the same world as the test
+- `self.step(seconds)` advances the world by one frame. `tick`, timers, physics and overlap events of the placed objects run here
+- When an `assert!` fails, the test fails and the result shows the line and the message. A test that logs with `molt::error!` also fails. The next test still runs after a failure
+- Run them in the editor, outside PIE. In the console: `molt.Test.Run` (all), `molt.Test.Run SpinnerChecks` (one class), `molt.Test.Run SpinnerChecks.spinner_turns_in_a_real_tick` (one test). They are also listed under `Molt.Rust` in the Automation tab of Session Frontend
+- Without a window: `UnrealEditor-Cmd.exe <project>.uproject -ExecCmds="Automation RunTests Molt.Rust; Quit" -nullrhi -unattended -nosplash`. The exit code is not 0 when a test fails
+- Wrapping the test class in `molt::editor_only! { }` and putting `#[cfg(debug_assertions)]` on its entry in the class list keeps it out of packages. List it the same way when you use `molt::module!`
+- A longer sample is `ArenaChecks` in `sample/src/arena.rs`
+
+| Thing | In a test inside UE |
+|---|---|
+| props | Hold the initial values written in `uclass!` |
+| `begin_play` | Called when the object is placed |
+| `tick`, physics, overlaps | Advance with `step`. One `step` is one frame. Its length goes up to Max Undilated Frame Time in World Settings (0.4 s by default); beyond that a Warning is logged and the world advances by that length. Call `step` several times to advance further |
+| Timers | Advance with `step`. A timer starts counting at the end of the `step` after it was set. For a 0.5 s timer, put one `step` in between and then advance 0.5 s |
+| What follows `delay`, `delay_real` and `next_frame` | Does not advance (it follows the start of the engine frame). To check what comes after the wait, move it into a function and call that directly |
+| GameInstance | None (an empty world). Check code that relies on GameInstance Subsystems in PIE |
 
 ### Breakpoints
 
@@ -845,6 +1101,7 @@ When the class parent, props, widgets, or fns (the shape) change:
 
 - Only classes whose shape changed are recreated. Instances (placed in the level, during PIE, and BP children) are placed again into the new class. The log shows `reinstanced N class(es)`.
 - Prop values are kept. Added props get their initial value.
+- Instances in a running game (PIE) get `begin_play` called again when they are placed again (UE calls BeginPlay on the replaced instance). In a class whose `begin_play` spawns things or adds components, return early when the props already hold what it made. Otherwise the same things exist twice.
 - Timers and delegates move to the new objects. Those for functions removed from fns are unbound, and one Warning line appears.
 - Instances of a class removed from the wasm remain but do nothing (a Warning appears).
 
@@ -862,6 +1119,21 @@ When the class parent, props, widgets, or fns (the shape) change:
 
 While a file named `.molt-hold` exists directly under the `Molt` folder, saving does not auto-build. When it is deleted, one build runs if there was a save during that time. Use this while rewriting many files in a row (for example, when having AI write code).
 
+`-game`, which starts only the game without opening the editor (`UnrealEditor.exe <.uproject> -game`), also watches saves, builds, swaps, and copies to `Molt/game.wasm`. The differences from the editor:
+
+| Item | Editor | `-game` |
+|---|---|---|
+| Build at startup | Does not hold up startup; swaps when it finishes | Waits for it to finish before the Rust classes are created. The current source runs from the first frame. The log shows `loaded at startup (cargo ... ms, built before the classes were created)`, or `startup build: the shared wasm is up to date` when nothing changed |
+| A save that changes the shape | Places the instances again and swaps | Not swapped. The log shows `the shape of a Rust class changed ... Restart to run it`, with the same message at the top left of the screen. It is applied at the next start |
+| Messages | Notification at the bottom right and the status bar | LogMolt and text at the top left of the screen |
+| Rewriting `ue_project`, `molt.GenBindings`, breakpoints | Available | Not available |
+
+- If the build at startup fails, the game starts with `Molt/game.wasm` (the code before your changes). The log shows `the startup build failed. The shared wasm runs`, and the screen shows it at the top left
+- During the build at startup, the window appears later by the time cargo takes (under a second when nothing changed). Turning off Build On Startup in the preferences skips the wait
+- The editor and `-game`, or several `-game` processes, can run at the same time. Before copying to `Molt/game.wasm`, the cargo output is checked for a later rebuild, and if there was one, nothing is copied and the shape file is not written either (the log shows `the shared wasm was not written: another build finished after this one`). The side that built later does the copy
+- `-game` also keeps the shipping wasm up to date in the background. It starts after 15 seconds and stops if the game is closed before it finishes. The next UE that starts (the editor or `-game`) checks at startup and builds it
+- After a save that changes the shape, `Molt/game.wasm` stays built from the source before that save until the game is restarted. If the shipping wasm is built in the background during that time, only it comes from the new source. Commit after restarting and seeing `loaded at startup`
+
 ### Driving it from scripts or AI
 
 These let you run "edit, wait, read the result" without looking at the editor. Files are written to the project's `Saved/Molt`.
@@ -870,6 +1142,7 @@ These let you run "edit, wait, read the result" without looking at the editor. F
 |---|---|
 | `LastReload.json` | Written on every build and swap. One round is done when `seq` has advanced and `result` changes from `building` to `reloaded`, `build_failed`, `apply_failed`, or `tool_missing`. `diagnostics` holds cargo errors and warnings (`location` is file:line:column), and `reinstanced` holds the classes that were reinstanced. |
 | `molt.Dump` | Writes `State.json`: the Rust classes (parent, kind of parent, fns, props, events, options) and the Blueprints that inherit them (compile status). |
+| `molt.Props [words ...]` | Writes `Props.json`: the live Rust objects (Rust classes and the Blueprints that inherit them) and the current values of their props, per World. The PIE server and clients are listed as separate Worlds (`kind`, `net_mode`, `pie_instance`). With words, only objects whose name, label, class or Rust type contains one of them. Actors also get `location`. Up to 2000 objects at a time (beyond that, `truncated`). |
 | `molt.Test.PIEStart`, `molt.Test.PIEEnd` | Start PIE in a new window, or end it. The log shows `molt.Test: PIE started` / `ended`. |
 | `molt.Test.Compile <BP path>` | Recompiles a Blueprint. The log shows `molt.Test: compiled <path> status=<status>`. |
 | `molt.Test.Options <placed actor label> <UE name of the prop>` | Builds the list the Details panel shows, the same way, and logs it: `molt.Test: options <name> = a,b,c`. |
@@ -883,12 +1156,12 @@ These let you run "edit, wait, read the result" without looking at the editor. F
 | | Package | `game` | Package to build as wasm. Its name becomes the name of the wasm and the shape file. |
 | | Shared Wasm Dir | `Molt` | Folder for the wasm shared by everyone. Changing it means it is not included in the package, so do not change it. |
 | | Call Time Limit Seconds | 5 | Seconds before a single Rust call is stopped. 0 means no limit. |
-| | Binding Classes | `*` (all classes) | UE classes written to `ue.rs`. Narrowing it makes the first compile, and the compile right after `ue.rs` changes, shorter. |
+| | Binding Classes | `*` (all) | UE classes, structs, and enums written to `ue.rs`. Narrowing it makes the first compile, and the compile right after `ue.rs` changes, shorter. |
 | Editor preferences (per person) | Build On Save | On | Auto-build on save |
 | | Build Delay Seconds | 0.1 | Seconds to wait after saves stop |
 | | Build On Startup | On | Build once at startup |
 
-Both are in Plugins > Molt. Even with both builds turned off, it runs with the wasm in `Molt` as is. People who do not have Rust installed use this form (they cannot change the code).
+Both are in Plugins > Molt. Even with both builds turned off, it runs with the wasm in `Molt` as is. People who do not have Rust installed do not need to change anything: when cargo is not found, nothing is built and no notification appears (one line in the log; they cannot change the code).
 
 ### Not supported
 
@@ -897,13 +1170,14 @@ Not built:
 - Platforms other than Win64, including consoles. (The package is built without JIT, but it is not a target.)
 - Placing it on the engine side (`Engine/Plugins/Marketplace`). Put it in the project's `Plugins`.
 - Rust classes whose parent is a child of UserWidget (CommonUI widgets, ...).
-- Replication and RPC.
-- Map keys of float or struct. Enum arguments in fns, and arguments returned by reference.
-- Delegates with enum or uint8 arguments. No way to unbind a bound delegate.
-- Creating structs or UENUMs in UE from Rust. props and fns can use the UE structs in `ue.rs`. Write list-choice values with `options_enum!` in [Props chosen from a list](#props-chosen-from-a-list) (UE sees a string). Make UENUMs and structs in C++ when you need them.
+- Making a FastArray (FFastArraySerializer) in Rust. Make it as a C++ USTRUCT and use it as a prop type. A replicated Rust `Vec` prop is compared as a whole even when one element changes.
+- Dedicated Server builds.
+- Map keys of float or struct. Arguments of an `options_enum!` type in fns, and arguments returned by reference.
+- A way to unbind a bound delegate.
+- Creating structs or UENUMs in UE from Rust. props and fns can use the UE structs and enums in `ue.rs`. Write list-choice values with `options_enum!` in [Props chosen from a list](#props-chosen-from-a-list) (UE sees a string). Make UENUMs and structs in C++ or in the editor when you need them.
 - Key, mouse movement, and hover events on UserWidget.
 - Rust classes whose parent is a WBP.
-- A way to cancel async. Stopping the async clock with the game pause.
+- A way to cancel async.
 - Swapping wasm in packaged builds.
 - Avoiding an engine ensure when an Anim Blueprint or Control Rig compiles. If a BP that uses a Rust class with a native parent depends on one of them, that compile logs an ensure once. Nothing else changes.
 
@@ -916,12 +1190,14 @@ Not built:
 | Output | When it is made | Location | Under version control |
 |---|---|---|---|
 | `ue.rs`, `ue_skipped.txt` | When `molt.GenBindings` is run. Not run automatically. | `Molt/molt` | Yes |
-| cargo output | Saving `.rs` or `Cargo.toml`, editor startup, `molt.Build` | `Molt/target` | No |
-| Shared wasm, shape file | When a swap passes | `Molt/game.wasm`, `game.shape` | Yes |
-| Shipping wasm | `molt.BuildRelease`, the start of package cook | `Molt/game.release.wasm` | Yes |
+| `ue_project` | When this project's types change (at startup, after Live Coding, when a struct or enum asset is saved) and on `molt.GenBindings` | `Molt/ue_project` | Yes |
+| cargo output | Saving `.rs` or `Cargo.toml`, startup of the editor and `-game`, `molt.Build` | `Molt/target` | No |
+| Shared wasm, shape file | When a swap passes. In `-game`, also when the wasm built at startup loads | `Molt/game.wasm`, `game.shape` | Yes |
+| Shipping wasm | The editor and `-game` in the background (15 s after the shared wasm changes), `molt.BuildRelease`, the start of package cook. The Shipping one is built at the same time | `Molt/game.release.wasm`, `Molt/game.shipping.wasm`, `Molt/game.release.hash` | Yes |
 | C for the package | Before the C++ build of the package (the uplugin's PreBuildSteps runs `Tools/MakeW2C.py`) | `Intermediate/MoltW2C` | No |
 | Plugin DLL | Project build | Plugin's `Binaries` | |
 
+- The shared wasm and shape file are written by a running UE (the editor or `-game`), and only with a wasm it loaded and ran. Running `cargo build` in `Molt` alone does not change them
 - If you change Binding Classes, export and then build (as separate steps).
 - The editor's cargo runs with dev settings (no optimization, line table and variable info included). When copying to the shared wasm, the line table and variable info (`.debug_*`) are stripped. Since it is not optimized, heavy Rust loops run about 13 times slower. For shipping, use `game.release.wasm` built in release.
 - For team use, put the `Molt` folder under version control. People without Rust can run with that wasm too.
@@ -943,7 +1219,7 @@ Do not edit by hand. The editor writes it to match the wasm at startup and whene
 
 | Item | Editor (PIE, `-game`) | Packaged build |
 |---|---|---|
-| wasm | Reads `game.wasm` at startup; after that, saves swap it. `-game` reads the same file. | The wasm built into the EXE. Does not read wasm files or shape files. |
+| wasm | Reads `game.wasm` at startup; after that, saves swap it. `-game` builds at startup and then reads ([Hot reload](#hot-reload)). | The wasm built into the EXE. Does not read wasm files or shape files. |
 | Overlong call | Stopped at 5 seconds by default | Not stopped |
 | Breakpoints | Available in PIE | Not available |
 | Widget name contract check | At WBP compile and at swap | Not done |
@@ -955,11 +1231,23 @@ Do not edit by hand. The editor writes it to match the wasm at startup and whene
 
 When you want to confirm behavior from outside in Shipping, leave a mark such as a save file instead of logs (Shape Rush's `-MltDemo` does this).
 
+Include or leave out Rust code by build kind (like UE's `WITH_EDITOR` and `UE_BUILD_SHIPPING`)
+
+| How to write | Builds that include it |
+|---|---|
+| `molt::editor_only! { ... }` | The editor only (PIE, `-game`) |
+| `molt::not_shipping! { ... }` | The editor and packages other than Shipping. Not in Shipping |
+| `if !molt::SHIPPING { ... }` | Same. For branching inside an expression |
+
+- In builds that leave it out, the code is gone entirely (not compiled, no strings left in the EXE). Statements, fns and impls can go inside
+- Functions listed in a uclass!'s fns or commands still need a body in Shipping. Wrap the body, not the function
+- The Shipping wasm (`Molt/game.shipping.wasm`) is built automatically at the same times as the shipping wasm. The package build picks one by configuration
+
 ### Packaging steps
 
 On top of the usual UE steps, step 1 below is added. Nothing else needs installing (wasm2c is built from the bundled wabt source with MSVC on the first package build, which takes about a minute, and Python uses the one included with UE).
 
-1. If there are WBPs or BPs loaded by string path, put their folders in Directories to Always Cook. To include the samples, add `/Molt/ShapeRush`, `/Molt/UIPlayground`, `/Molt/ClassGallery`.
+1. If there are WBPs or BPs loaded by string path, or structs and enums made in the editor that only Rust uses, put their folders in Directories to Always Cook. To include the samples, add `/Molt/ShapeRush`, `/Molt/UIPlayground`, `/Molt/ClassGallery`.
 2. Package the project.
 
 ```txt
@@ -968,9 +1256,11 @@ On top of the usual UE steps, step 1 below is added. Nothing else needs installi
 
 What happens during the package build. Lines appear in the package output (UAT log) prefixed by `Molt:` and `wasm2c:`.
 
-- Before the C++ build, the plugin's PreBuildSteps runs `cargo build --release`, and converts the resulting wasm to C with `wasm2c` (`Intermediate/MoltW2C`). The C++ build compiles that into the EXE.
-- On machines without Rust, and when cargo fails, the `Molt/game.release.wasm` under version control is converted to C (a Warning appears). If that is missing too, the build stops. `game.release.wasm` is created by `molt.BuildRelease` in the editor console and at the start of cook.
+- Before the C++ build, the plugin's PreBuildSteps builds the release wasm (`cargo rustc --release --crate-type cdylib`; building only the wasm lets the optimizer work across crates), and converts it to C with `wasm2c` (`Intermediate/MoltW2C`). The C++ build compiles that into the EXE.
+- On machines without Rust, and when cargo fails, the `Molt/game.release.wasm` under version control (`game.shipping.wasm` for Shipping) is converted to C (a Warning appears). If that is missing too, the build stops. An editor with Rust keeps `game.release.wasm` in step with the sources in the background (Editor Preferences: Build Release In Background). `molt.BuildRelease` and the start of cook also create it.
+- When `game.release.wasm` was not built from the current Rust sources, `Molt: warning: the committed ... was built from older Rust sources` appears. Packaging does not stop and ships the older Rust behavior. On a machine with Rust, open the editor and wait a moment or run `molt.BuildRelease`, then check in `game.release.wasm` and `game.release.hash`.
 - In a project without a Rust workspace (`Molt/Cargo.toml`), nothing is done.
+- A packaged game creates the Rust classes once all modules are loaded, before the engine initializes. Assets loaded during engine initialization (such as a WBP another plugin loads early) can still use a Rust class as their parent.
 
 When writing Directories to Always Cook directly in `Config/DefaultGame.ini`:
 
@@ -996,8 +1286,67 @@ Before shipping, launch the packaged EXE once and check that the Rust side works
 - wasm, shape files, and `wasmtime.dll` are not included in the package (wasmtime is used only in the editor).
 - Whether the Rust side is included can be checked in the Development log with `LogMolt: wasm2c: running the compiled-in wasm`. If it does not appear, check whether the plugin is in `<project>/Plugins`. (It is not included when the plugin folder itself is pointed to with `AdditionalPluginDirectories`. See [Installation](#installation).)
 - This mechanism works in the project target build. That is why a C++ project is required.
-- For license notices, see "License" in the [README](../README.md).
+- For license notices, see "License" in [Readme.txt](../Readme.txt).
 
+
+## Appendix: Find by task
+
+The explanations are in each section. This is only the way to them
+
+### Running without looking at the screen (scripts, AI)
+
+| Task | Section |
+|---|---|
+| Read the build result from a file (`LastReload.json`) | [Driving it from scripts or AI](#driving-it-from-scripts-or-ai) |
+| Write the list of classes and BPs to a file (`molt.Dump`) | [Driving it from scripts or AI](#driving-it-from-scripts-or-ai) |
+| Write the current props values to a file (`molt.Props`) | [Driving it from scripts or AI](#driving-it-from-scripts-or-ai) |
+| Start and end PIE, compile a BP (`molt.Test.*`) | [Driving it from scripts or AI](#driving-it-from-scripts-or-ai) |
+| Pause the automatic build during a series of edits (`.molt-hold`) | [Hot reload](#hot-reload) |
+| Test logic without UE (`cargo test`, `molt::mock`) | [Writing tests](#writing-tests) |
+| Run tests inside the real UE (`UeTest`, `step`, `molt.Test.Run`) | [Running tests inside UE](#running-tests-inside-ue) |
+| Check the plugin's promises (`SelfTest.ps1`) | [Appendix: Troubleshooting](#appendix-troubleshooting) |
+
+### Reading values and stopping
+
+| Task | Section |
+|---|---|
+| Write one line to the log (`log!`, `warn!`, `error!`) | [async, logging and profiling](#async-logging-and-profiling) |
+| Keep a value on screen (`watch!`) | [async, logging and profiling](#async-logging-and-profiling) |
+| Log only when a value changes (`changed!`) | [async, logging and profiling](#async-logging-and-profiling) |
+| Log an expression and its value (`trace!`) | [async, logging and profiling](#async-logging-and-profiling) |
+| Stop at a line and read variables (`molt.Break`) | [Breakpoints](#breakpoints) |
+| What happens when Rust stops | [Hot reload](#hot-reload) |
+| Find the places that call a destroyed object (the LogMolt Warning, `molt.WarnGone`) | [Calls do nothing](#calls-do-nothing) |
+
+### Making it faster
+
+| Task | Section |
+|---|---|
+| Measure time per function (`molt.Profile`, `scope!`) | [async, logging and profiling](#async-logging-and-profiling) |
+| Run thousands of objects from one tick | [Moving many objects](#moving-many-objects) |
+| Move heavy calculation to C++ (`MLT_HOST`) | [Calling C++ functions directly](#calling-c-functions-directly) |
+
+### Connecting to UE
+
+| Task | Section |
+|---|---|
+| Call UE functions and properties | [Calling UE functions](#calling-ue-functions) |
+| Add callable types (`molt.GenBindings`) | [Calling UE functions](#calling-ue-functions) |
+| Read and write project settings (DeveloperSettings) | [Calling UE functions](#calling-ue-functions) |
+| Write console commands and Subsystems | [Subsystems and commands](#subsystems-and-commands) |
+| Write functions callable from BP | [Function libraries](#function-libraries) |
+| Use a BP or C++ class as the parent | [Inheritance](#inheritance) |
+| Send values and calls in multiplayer | [Replication and RPC](#replication-and-rpc) |
+
+### Shipping
+
+| Task | Section |
+|---|---|
+| Package on a machine without Rust | [Packaging steps](#packaging-steps) |
+| Leave debug code out of Shipping (`not_shipping!`) | [Editor vs packaged builds](#editor-vs-packaged-builds) |
+| Which file is made when | [How the outputs relate](#how-the-outputs-relate) |
+| Files that go into the package | [What goes into the package](#what-goes-into-the-package) |
+| Features not built yet | [Not supported](#not-supported) |
 
 ## Appendix: Troubleshooting
 
@@ -1028,6 +1377,18 @@ Where to look: `LogMolt` in the Output Log, and the notification at the bottom r
 | Swap was rejected | `wasm was rejected, the previous one keeps running: ...` | The reason follows. |
 | Same | `wasm has a different ABI version (wanted N)` | The plugin's C++ and the `Molt/molt` version do not match. Match them and rebuild. |
 
+### Does not compile
+
+Most mistakes in `uclass!` give a sentence that says how to fix it (`write props { ... } before fns { ... }`, `an RPC (server) cannot return a value`, and so on). Only the ones without such a sentence are listed
+
+| rustc line | Cause |
+|---|---|
+| `no rules expected props` (after the class line) | The `;` at the end of the class line (`pub Name : Parent;`) is missing |
+| `no function or associated item named X found` | A function written in fns is not in the `impl` |
+| `this function takes N arguments but M arguments were supplied` | The arguments in fns and in the `impl` function do not match (the impl side starts with `self`) |
+| `cannot find type X in this scope` (at the parent) | The parent name is misspelled. For a Rust class, list it before this class in `module!` |
+| `mismatched types` (at the initial value) | The initial value of a prop does not match its type |
+
 ### Stops while running
 
 | What happened | LogMolt line | What to do |
@@ -1039,7 +1400,7 @@ Where to look: `LogMolt` in the Output Log, and the notification at the bottom r
 
 ### Calls do nothing
 
-Calling a removed object or a missing function does not crash. The reason is written as one line to LogMolt. Only items whose fix cannot be read from the line are listed.
+Calling a removed object or a missing function does not crash. The reason is written as one line to LogMolt (the line for a removed object appears outside Shipping builds). Only items whose fix cannot be read from the line are listed.
 
 | LogMolt line | Cause |
 |---|---|
@@ -1047,6 +1408,17 @@ Calling a removed object or a missing function does not crash. The reason is wri
 | `object was not found: path` | The `load` path is wrong. Write the location and name as seen in the Content Browser, in the form `/Game/Folder/Name`. For things inside a plugin, use `/PluginName/Folder/Name`. |
 | `set_timer failed (... or it takes arguments)` | The function is not in fns, or it takes arguments or returns a value. Only functions of the form `name();` can be used for timers. |
 | `add_component failed (... or the class is abstract)`, `new_widget failed ...` | A type that cannot be placed as is (an abstract UE class) was passed. Use a child type that can be placed. `new_widget` also appears when a widget of a different type with the same name already exists. |
+| `Class::function did nothing (called from Type::function): the object Name was destroyed ...` | The object behind a handle you kept was destroyed or re-created. Find the object again, or check `is_valid()` before the call. |
+
+The Warning for a call on a destroyed object (the last row above)
+
+- It appears when a UE function, `location()`, `set_location()`, a prop, or a dedicated entry point is called on a destroyed object. The line names the Rust function that made the call and what it called.
+- It does not appear in Shipping builds, and its code is not compiled in. Outside Shipping, the only additions are the branch taken when a call cannot be made, and remembering one name on entry to each Rust function.
+- If the object was destroyed but not yet collected, the line says `the object Name was destroyed`. If it was already collected, or the number never was an object, it says `the object no longer exists`.
+- The same pair (calling Rust function, callee) is logged at most once per 10 seconds. The number of calls not logged in between is added to the next line.
+- It does not appear for "nothing" (`Object::NULL`), for `is_valid()`, `cast`, `cast_ue`, or for the batch `locations` and `set_locations`.
+- A destroyed object passed as an argument of a UE function is passed as "nothing" and the function is called. No Warning appears then either (a dedicated entry point is not called when an argument is a destroyed object, and the Warning appears).
+- If you call destroyed objects on purpose and tell them apart by the returned false / None, turn it off with `molt.WarnGone 0` in the console.
 
 ### UMG issues
 

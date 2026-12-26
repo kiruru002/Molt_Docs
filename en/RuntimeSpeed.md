@@ -1,5 +1,37 @@
 # Molt runtime measurements
 
+## Shipping remeasured (2026-12-24)
+
+Calls into UE were measured again in a packaged Shipping build. BenchRead, which reads the same Actor's position 128 times, went from 0.967 µs to 0.606 µs in Molt. C++ took 0.114 µs in the same run, so Molt took about 5.3 times as long. BenchCall and BenchMath did not change from the 2026-12-13 values.
+
+Microseconds per function call.
+
+| Build | Implementation | BenchCall | BenchMath | BenchRead |
+|---|---|---:|---:|---:|
+| Shipping | C++ | 0.035 | 1.513 | 0.114 |
+| Shipping | Molt wasm2c | 0.113 | 1.601 | 0.606 |
+
+Nanoseconds per single call, by the way the call reaches UE. Each function repeats the call 128 times and the time is divided by 128. The C++ column is the same work written in C++.
+
+| Kind of call | Molt | C++ |
+|---|---:|---:|
+| Generated UE function `get_actor_location()` | 4.7 | 0.9 |
+| Hand-written entry `location()` | 4.8 | 0.9 |
+| Hand-written entry `is_valid()` | 2.4 | — |
+| Dedicated host function (`MLT_HOST`) | 5.2 to 6.6 | 0.9 |
+| Reading a prop | 7.3 | 0.6 |
+| Writing a prop | 7.0 | 0.7 |
+
+Conditions:
+
+- The same PC as on 2026-12-13, UE 5.9, packaged Win64 Shipping
+- The game thread was pinned to one logical CPU, and each value is the median of five launches
+- Each launch recorded 15 batches after 3 warm-up batches, and the median of those is the launch value
+- The power plan capped the CPU during the run
+- Editor and Development were not remeasured
+
+The Shipping Molt row in the 2026-12-13 table below comes from the version before this remeasurement. The per-launch records of this section, and the functions behind the rows from `location()` down, are not part of the bundled benchmark.
+
 ## Follow-up measurements (2026-12-13)
 
 Microseconds per function call, lower is better. Editor runs in Development Editor with `-game`. Development and Shipping are packaged builds. BenchMath covers 512 updates and BenchRead covers 128 reads. Development and Shipping Molt values use the version that calls UE functions directly. Editor Molt values come from the version before direct calls; the direct-call version was not measured in Editor.

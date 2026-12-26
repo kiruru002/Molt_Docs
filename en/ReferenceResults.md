@@ -4,6 +4,8 @@ In Shipping, a function performing 512 integer updates took 1.515 µs in C++, 1.
 
 These results cover 50 launches and 2,250 measured batches. Each summary value is the median of five launches. Development and Shipping Molt values were remeasured with the version that calls UE functions directly. Editor Molt values come from the version before direct calls; the direct-call version was not measured in Editor.
 
+Shipping Molt was remeasured on 2026-12-24, and BenchRead came to 0.606 µs. The table and CSV files below still hold the 2026-12-13 values. The new values are in the first section of [Molt runtime measurements](RuntimeSpeed.md).
+
 ## Time per call (µs)
 
 Lower is faster. Editor means Development Editor with `-game`. Development and Shipping use packaged Win64 executables. Molt dev and release refer to Rust profiles.
@@ -53,7 +55,7 @@ A ratio above 1 means Shipping took less time. Ratios use unrounded medians.
 
 - The Shipping round trip took 0.041 µs in C++, 0.072 µs in Blueprint and 0.126 µs in Molt. Dispatch costs matter for small functions.
 - Shipping integer work took about 6.3% longer in Molt than in C++. The five launch medians ranged from 1.511 to 1.532 µs in C++ and 1.605 to 1.614 µs in Molt. These ranges did not overlap.
-- For 128 position reads in Shipping, Molt took about 8.3 times the C++ time and 5.5% of the Blueprint time. Where position is constant, consider reading it once before the loop.
+- For 128 position reads in Shipping, Molt took about 8.3 times the C++ time and 5.5% of the Blueprint time. Remeasured on 2026-12-24, Molt took 0.606 µs, about 5.3 times the C++ time of the same run ([Molt runtime measurements](RuntimeSpeed.md)). Where position is constant, consider reading it once before the loop.
 - Several Editor cases took longer on the first two passes. All launches were retained. The runtime also changes between Editor and packaged builds, so the difference cannot be attributed solely to the Rust optimization level.
 
 ## Earlier and repeated Editor measurements
