@@ -563,7 +563,7 @@ impl Brute {
 - BP の変数は `ue_prop!(self, "<BP のクラスのパス>", "変数名", 型)` で読み書きする
 - 親の BP をコンパイルし直すと、Rust のクラスは作り直され、置いてある物は置き直される
 - パスに BP が無いときは、Rust のクラスは作られず、LogMolt に `parent ... cannot be used: 理由` が出る
-- BP が自分で作った関数とカスタムイベントは `bp_fn!` で呼ぶ。引数は BP の入力の順に値で、戻り値の型は `->` の後に書く。戻り値は BP の出力(複数なら出力の順の組)
+- BP が自分で作った関数とカスタムイベントは `bp_fn!` で呼ぶ。名前は BP に出ているとおりに書く(空白もそのまま。変数で渡してもよい)。引数は BP の入力の順に値で、戻り値の型は `->` の後に書く。戻り値は BP の出力(複数なら出力の順の組)
 
 ```rust
 let score = bp_fn!(self, "/Game/Enemies/BP_EnemyBase", "AddScore", (5, "boss".to_string()) -> i32); // Option<i32>
@@ -924,9 +924,34 @@ spawn_task(*self, async move {
 
 - `timeline(秒, |t| ...)` は、毎フレーム `t`(0.0 から 1.0)を渡す。最初は待たずに 0.0 で 1 回、最後はちょうど 1.0 で 1 回呼び、そのフレームに続きへ進む。秒数が 0 以下か NaN なら、1.0 で 1 回だけ呼ぶ
 - 時計は `delay` と同じ(一時停止で止まり、Global Time Dilation に従う)。`timeline_real` は本当の時間で進む
-- カーブを使うときは、`t` をカーブに通す(`CurveFloat` の `get_float_value`)。逆再生は `1.0 - t`
+- カーブを使うときは、`t` をカーブに通す。キーの並びを書いて `curve_value(&キー, 時刻)` で値を出すか、カーブのアセットを読んで `CurveFloat` の `get_float_value` を使う。`curve_value` は UE のカーブと同じ式で、つなぎ方は `CurveInterp::Linear`・`Constant`・`Cubic`(傾きつき)。重み付きの傾きは扱わない
+- BP の Timeline の Play と Reverse(途中から折り返す動き)は、今の割合を props に持って書く。新しい動きを始めるたびに番号を進め、古い `timeline` の中では番号が違えば何もしない
+
+```rust
+const TRACK: [CurveKey; 2] = [CurveKey::new(0.0, 0.0, CurveInterp::Cubic, 0.0, 7.3), CurveKey::new(0.3, 1.0, CurveInterp::Linear, 0.0, 0.0)];
+
+// to は 1.0(Play)か 0.0(Reverse)。alpha と run は props
+fn run_door(self, to: f64) {
+    let run = self.run().get() + 1;
+    self.run().set(run);
+    let from = self.alpha().get();
+    spawn_task(self, async move {
+        timeline(0.3 * (to - from).abs(), |t| {
+            if self.run().get() != run { return; }
+            let alpha = from + (to - from) * t;
+            self.alpha().set(alpha);
+            self.move_door(curve_value(&TRACK, alpha * 0.3));
+        }).await;
+    });
+}
+```
+
+- `timeline` が動き出すのは、BP の Timeline より 2 フレームほど後(`spawn_task` の処理は次のフレームから進み、最初の 1 回は 0.0 を渡す)。通る曲線と止まる場所は同じ
 - `latent(|info| ...)` は、`ue.rs` の関数のうち `latent_info` の引数を持つ物(`delay`・`move_component_to`・`load_stream_level` など)に使う。関数は `latent(...)` を書いた所ですぐ呼ばれ、`await` は終わりを待つ。同時にいくつでも待てる
-- 終わりが来ない関数は待ち続ける。レベルを移ると UE は走っている Latent の処理を捨てるので、その待ちは明けない
+- `await` の値は bool。最後まで終わったら true。関数が処理を始めなかったとき(ワールドが取れない物を渡した、など)は、待たずに false で明ける
+- レベルを移っても、待ちは続く(UE は Latent の処理を GameInstance に持たせている)。続きが走るのは、`spawn_task` の持ち主が残っているとき
+- ゲームの一時停止の間は明けない(UE が Latent の処理を進めない)。再開すると明ける
+- `latent` は呼ぶたびに別の待ちになる。`retriggerable_delay` を呼び直しても前の待ちは延びないので、延ばしたい待ちは `set_timer` を掛け直して書く
 - どちらも途中の状態は wasm のメモリにあり、差し替えで消える(`delay` と同じ)。続きが要る物は、行き先の値を props に置いて掛け直す
 
 | マクロ | すること |
@@ -1029,7 +1054,7 @@ mod tests {
 | `spawn`・`add_component`・`load`・ウィジェット | ハンドルができる。中身(メッシュや見た目)は無い |
 | `begin_play`・`tick`・イベント | 自動では呼ばれない。テストから関数を直に呼ぶ(`runner.on_touch(...)`) |
 | タイマー・デリゲート | 記録だけ。時間が来ても呼ばれない |
-| `latent` | 待ちが記録されるだけ。`mock::finish_latent()` を呼ぶと、待っている物が全部終わった事になる |
+| `latent` | 待ちが記録されるだけ。`mock::finish_latent()` を呼ぶと、待っている物が全部終わった事になる(true で明ける)。`mock::drop_latent()` は、処理が始まらなかった事にする(false で明ける) |
 | 当たり判定・物理・BP・Subsystem・ネット | 無い。UE が返すはずの答えは `set_return` で決める |
 
 ### UE の中でテストを流す
@@ -1183,7 +1208,9 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 |---|---|
 | `uclass!` の親・props・fns | BP から機械で写す。props は変数の名前・型・初期値、fns はイベントと関数の形 |
 | 関数の中身 | 書かれない(`todo!()`)。その関数の上のコメントに、グラフの実行線を上からたどった手順が並ぶ。これを読んで Rust を書く |
-| コンポーネント・Timeline(長さとキー)・イベントディスパッチャー・インターフェース | クラスの上のコメントに並ぶ |
+| コンポーネント | クラスの上のコメントに、名前・型・親と、BP で変えてある設定(メッシュ・当たりの設定・場所など)が並ぶ |
+| Timeline | 長さと、float のトラックごとのキーの並び。`const NEW_TRACK_0: [CurveKey; 2] = [...]` の形なので、そのまま写して `curve_value` に渡せる |
+| イベントディスパッチャー・インターフェース | クラスの上のコメントに並ぶ |
 
 手順の読み方
 
@@ -1191,19 +1218,32 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 // BP: EventGraph / Open Door
 //   1. Door Control (Timeline: molt::timeline)(New Time = 0.0) <- Play
 //     Update:
-//       2. Set Relative Location [SceneComponent::K2_SetRelativeLocation](Target = Door, New Location X = Lerp(Closed Position X, ...), ...)
+//       2. Set Relative Location [SceneComponent::K2_SetRelativeLocation](Target = Door, New Location Z = Lerp(A = Closed Position Z, B = ..., Alpha = [1].New Track 0), ...)
 //       3. Get Door2
 //         Is Valid:
 //           4. Set Relative Location [SceneComponent::K2_SetRelativeLocation](Target = Door2, ...)
 ```
 
 - 1 行は「番号. ノードの題 [クラス::関数](入力 = 値)」。値は、つながった先の式・変数名・前の手順の出力(`[1].New Track 0`)・ピンの既定値
+- 入力が 3 つ以上の計算ノード(Lerp・Select・MakeTransform など)は、入力の名前も付く。回転の既定値は `Rot(pitch 0.0, yaw 180.0, roll 0.0)` の形
+- Add Component のノードは、足す型と、ノードに設定してある値が後ろに付く(`{adds a StaticMeshComponent. set on the node: StaticMesh=...}`)
 - 実行線が分かれるノード(Branch・Sequence・ループ・Timeline)は、出口ごとに字下げして続く。もう通った手順へ戻る線は `-> 番号`
 - `[クラス::関数]` は UE の関数の名前。`ue.rs` では snake_case で、先頭の `K2_` は取れている(`set_relative_location`)。この BP 自身の関数は `[self.名前]`
 - `(Timeline: molt::timeline)`・`(Latent: molt::latent)`・`(molt::delay)` の印は、[async とログと計測](#async-とログと計測) のどれで書くかを指す
 - BP は変数と関数に同じ名前を付けられるが、`uclass!` では書けない。重なったときは関数の側に `_fn` が付き、`note:` に元の名前が残る
 - Rust に型が無い物(BP で作ったクラスなど)は `Object` で受け、行の後ろに BP の型が残る。写せなかった変数は、コメントの行になる
 - マクロの中身と、畳んだグラフ(Collapsed Graph)の中身は出ない。題だけが `(macro)` 付きで出る
+
+Rust に書くときに形が変わる所
+
+| BP | Rust |
+|---|---|
+| コンストラクションスクリプト | 当たる口は無い。同じ手順を `begin_play` の先頭に書く(エディタに置いた時点では、まだ組み上がらない) |
+| BP が持つコンポーネント | `add_component` で足し、下書きに並んだ設定を関数で入れる(`set_collision_response_to_channel` など) |
+| Timeline | `timeline` と `curve_value`([async とログと計測](#async-とログと計測)) |
+| 別の物の変数(`Door.RelativeLocation`) | UE の関数で読む(`get_relative_transform().translation` など) |
+
+この形で、エンジンのテンプレートの扉の BP(コンストラクションスクリプト・Timeline・重なりのイベント)を下書きだけから Rust に書き、元の BP と並べて動かした。組み上がったメッシュの置き方と、開いた・閉じた場所は同じ。動いている間は、Rust が 2 フレームほど遅れて同じ曲線を通る
 
 BP を消さずに進めるときは、Rust のクラスを作って BP の親をそれに替え、関数を 1 つずつ Rust へ移して BP のグラフから消す。BP は、詳細パネルの値とほかのアセットからの参照を持つ殻として残る
 

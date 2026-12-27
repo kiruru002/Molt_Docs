@@ -562,7 +562,7 @@ impl Brute {
 - Read and write BP variables with `ue_prop!(self, "<BP class path>", "variable name", type)`.
 - When the parent BP is recompiled, the Rust class is recreated and the placed objects are placed again.
 - If the path has no BP, the Rust class is not created, and LogMolt shows `parent ... cannot be used: reason`.
-- Call functions and custom events that the BP itself has made with `bp_fn!`. Pass the arguments as values in the order of the BP's inputs, and write the return type after `->`. The return value is the BP's output (a tuple in output order if there are several).
+- Call functions and custom events that the BP itself has made with `bp_fn!`. Write the name as the BP shows it (spaces included; a variable is fine too). Pass the arguments as values in the order of the BP's inputs, and write the return type after `->`. The return value is the BP's output (a tuple in output order if there are several).
 
 ```rust
 let score = bp_fn!(self, "/Game/Enemies/BP_EnemyBase", "AddScore", (5, "boss".to_string()) -> i32); // Option<i32>
@@ -922,9 +922,34 @@ spawn_task(*self, async move {
 
 - `timeline(seconds, |t| ...)` passes `t` (0.0 to 1.0) every frame. The first call comes at once with 0.0, the last one is exactly 1.0, and the code after it continues in that frame. With 0 seconds or less, or NaN, it is called once with 1.0.
 - The clock is the same as `delay` (it stops while paused and follows Global Time Dilation). `timeline_real` runs in real time.
-- To use a curve, pass `t` through it (`get_float_value` of a `CurveFloat`). For reverse playback use `1.0 - t`.
+- To use a curve, pass `t` through it. Either write the keys and get the value with `curve_value(&keys, time)`, or load a curve asset and use `get_float_value` of `CurveFloat`. `curve_value` uses the same formula as UE curves; a key goes to the next one by `CurveInterp::Linear`, `Constant` or `Cubic` (with tangents). Weighted tangents are not handled.
+- Play and Reverse of a Blueprint Timeline (turning back half way) are written by keeping the current ratio in props. Advance a number each time a new move starts, and do nothing inside an older `timeline` when the number differs.
+
+```rust
+const TRACK: [CurveKey; 2] = [CurveKey::new(0.0, 0.0, CurveInterp::Cubic, 0.0, 7.3), CurveKey::new(0.3, 1.0, CurveInterp::Linear, 0.0, 0.0)];
+
+// to is 1.0 (Play) or 0.0 (Reverse). alpha and run are props
+fn run_door(self, to: f64) {
+    let run = self.run().get() + 1;
+    self.run().set(run);
+    let from = self.alpha().get();
+    spawn_task(self, async move {
+        timeline(0.3 * (to - from).abs(), |t| {
+            if self.run().get() != run { return; }
+            let alpha = from + (to - from) * t;
+            self.alpha().set(alpha);
+            self.move_door(curve_value(&TRACK, alpha * 0.3));
+        }).await;
+    });
+}
+```
+
+- `timeline` starts moving about 2 frames later than a Blueprint Timeline (a `spawn_task` body advances from the next frame, and the first call passes 0.0). The curve it follows and the place it stops are the same.
 - `latent(|info| ...)` is for the functions in `ue.rs` that take a `latent_info` argument (`delay`, `move_component_to`, `load_stream_level` and so on). The function is called right where `latent(...)` is written, and `await` waits for its end. Any number of them can wait at the same time.
-- A function whose end never comes keeps waiting. When the level changes, UE drops the latent actions that are running, so that wait never ends.
+- The value of `await` is a bool: true when it ran to the end. When the function started nothing (for example it was given an object with no world), the wait ends at once with false.
+- The wait continues across a level change (UE keeps latent actions in the GameInstance). The code after it runs if the owner of the `spawn_task` is still there.
+- It does not end while the game is paused (UE does not advance latent actions). It ends after the game resumes.
+- Each `latent` is its own wait. Calling `retriggerable_delay` again does not extend the earlier wait, so for a wait that must be extended, set a timer again with `set_timer`.
 - Both keep their state in wasm memory and are lost on a hot swap (like `delay`). If the rest is needed, keep the target value in props and start it again.
 
 | Macro | What it does |
@@ -1027,7 +1052,7 @@ The fake world holds only objects, locations, props and the record of called fun
 | `spawn`, `add_component`, `load`, widgets | A handle is made. It has no content (no mesh, no look) |
 | `begin_play`, `tick`, events | Not called automatically. Call the function directly from the test (`runner.on_touch(...)`) |
 | Timers and delegates | Only recorded. They are not called when the time comes |
-| `latent` | The wait is only recorded. Calling `mock::finish_latent()` ends everything that is waiting |
+| `latent` | The wait is only recorded. Calling `mock::finish_latent()` ends everything that is waiting (with true). `mock::drop_latent()` makes it as if nothing was started (ends with false) |
 | Collision, physics, BP, Subsystems, networking | None. Decide the answer UE would give with `set_return` |
 
 ### Running tests inside UE
@@ -1181,7 +1206,9 @@ What the draft holds
 |---|---|
 | The parent, props and fns of `uclass!` | Copied from the Blueprint by machine. props are the names, types and default values of the variables; fns are the shapes of the events and functions |
 | Function bodies | Not written (`todo!()`). The comment above each function lists the steps of the graph, following the execution wires from the top. Read them and write the Rust |
-| Components, timelines (length and keys), event dispatchers, interfaces | Listed in the comment above the class |
+| Components | In the comment above the class: name, type, parent, and the settings changed in the Blueprint (mesh, collision settings, location and so on) |
+| Timelines | The length, and the keys of each float track in the form `const NEW_TRACK_0: [CurveKey; 2] = [...]`, ready to copy and pass to `curve_value` |
+| Event dispatchers, interfaces | Listed in the comment above the class |
 
 How to read the steps
 
@@ -1189,19 +1216,32 @@ How to read the steps
 // BP: EventGraph / Open Door
 //   1. Door Control (Timeline: molt::timeline)(New Time = 0.0) <- Play
 //     Update:
-//       2. Set Relative Location [SceneComponent::K2_SetRelativeLocation](Target = Door, New Location X = Lerp(Closed Position X, ...), ...)
+//       2. Set Relative Location [SceneComponent::K2_SetRelativeLocation](Target = Door, New Location Z = Lerp(A = Closed Position Z, B = ..., Alpha = [1].New Track 0), ...)
 //       3. Get Door2
 //         Is Valid:
 //           4. Set Relative Location [SceneComponent::K2_SetRelativeLocation](Target = Door2, ...)
 ```
 
 - A line is `number. node title [Class::Function](input = value)`. A value is the expression wired in, a variable name, an output of an earlier step (`[1].New Track 0`), or the default value of the pin.
+- A pure node with three or more inputs (Lerp, Select, MakeTransform and so on) also shows the input names. A rotation default is written as `Rot(pitch 0.0, yaw 180.0, roll 0.0)`.
+- An Add Component node ends with the type it adds and the values set on the node (`{adds a StaticMeshComponent. set on the node: StaticMesh=...}`).
 - A node whose execution splits (Branch, Sequence, loops, Timeline) continues indented under each exit. A wire back to a step already visited is `-> number`.
 - `[Class::Function]` is the UE function name. In `ue.rs` it is snake_case without a leading `K2_` (`set_relative_location`). A function of this same Blueprint is `[self.name]`.
 - The marks `(Timeline: molt::timeline)`, `(Latent: molt::latent)` and `(molt::delay)` point to which one of [async, logging and profiling](#async-logging-and-profiling) to write it with.
 - A Blueprint may give a variable and a function the same name, but `uclass!` may not. When they collide, the function gets `_fn` and a `note:` keeps the original name.
 - Something with no Rust type (a class made in Blueprint, for example) is taken as `Object`, and the Blueprint type stays at the end of the line. A variable that could not be copied becomes a comment line.
 - The inside of macros and collapsed graphs is not written. Only the title appears, with `(macro)`.
+
+What changes shape when written in Rust
+
+| Blueprint | Rust |
+|---|---|
+| Construction script | There is no counterpart. Write the same steps at the top of `begin_play` (it is not built yet when placed in the editor) |
+| Components the Blueprint has | Add them with `add_component` and apply the settings listed in the draft with functions (`set_collision_response_to_channel` and so on) |
+| Timeline | `timeline` and `curve_value` ([async, logging and profiling](#async-logging-and-profiling)) |
+| A variable of another object (`Door.RelativeLocation`) | Read it with a UE function (`get_relative_transform().translation` and so on) |
+
+In this way the door Blueprint of the engine template (construction script, Timeline, overlap events) was rewritten in Rust from the draft alone and run side by side with the original. The meshes it builds are placed the same, and the open and closed positions are the same. While moving, the Rust one follows the same curve about 2 frames later.
 
 To move step by step without deleting the Blueprint, make the Rust class, change the Blueprint's parent to it, then move the functions to Rust one at a time and delete them from the Blueprint graph. The Blueprint stays as a shell that holds the Details panel values and the references from other assets.
 
