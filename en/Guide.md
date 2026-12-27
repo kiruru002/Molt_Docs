@@ -1,6 +1,6 @@
 # Molt Guide
 
-Version: 0.4.0 (UE 5.9, Win64, Wasmtime 51.0.0, wabt 1.0.38)
+Version: 0.4.1 (UE 5.9, Win64, Wasmtime 51.0.0, wabt 1.0.38)
 
 [1. What it does](#1-what-it-does) / [2. Getting started](#2-getting-started) / [3. Building UI](#3-building-ui) / [4. How it works](#4-how-it-works) / [5. Building and shipping](#5-building-and-shipping) / [Appendix: Find by task](#appendix-find-by-task) / [Appendix: Troubleshooting](#appendix-troubleshooting)
 
