@@ -507,7 +507,7 @@ fns written with the names and shapes below are called from UE events. Others be
 | Parent | fns called from UE |
 |---|---|
 | Children of Actor or ActorComponent (Pawn, Character, GameModeBase, StaticMeshActor, ...) | `begin_play()`, `tick(dt: f32)`, `end_play()` |
-| Children of `Hud` | The three above and `draw_hud()`. Drawing to the canvas (`draw_text` etc.) works only inside `draw_hud` |
+| Children of `Hud` | The three above and `draw_hud()`. Drawing to the canvas (`draw_text` etc.) works only inside `draw_hud`. `canvas_size()` returns the bottom-right corner of the drawing coordinates (width, height), and None outside `draw_hud` |
 | `UserWidget` | `build_widget()`, `construct()`, `tick(dt: f32)`, and the three drag and drop functions |
 | `GameInstanceSubsystem`, `WorldSubsystem`, `LocalPlayerSubsystem`, `EngineSubsystem` | `initialize()`, `deinitialize()`. GameInstance and World ones also `tick(dt: f32)`, World ones also `world_begin_play()` ([Subsystems and commands](#subsystems-and-commands)) |
 
@@ -610,7 +610,7 @@ Entry points for creating and finding
 | `spawn::<T>(ctx, position)` / `spawn_class::<T>(ctx, "class path", position)` | Places a `uclass!` class / a UE class |
 | `actor.add_component::<T>("name")` | Adds a component. Types that cannot be placed as they are (UE abstract classes such as `PrimitiveComponent`) are not added, and None is returned |
 | `create_widget::<T>(ctx)` / `create_widget_of::<T>(ctx, "class path")` | Creates a UserWidget |
-| `new_object::<T>(owner)` / `new_object_of::<T>(owner, "class path")` | Creates an instance of a class based on Object. It is destroyed together with its owner |
+| `new_object::<T>(owner)` / `new_object_of::<T>(owner, "class path")` | Creates an instance of a class based on Object. It is destroyed together with its owner. Actor classes are not created and give None (`new_object failed ...`). Place Actors with `spawn` or `spawn_class` |
 | `load::<T>("path")` / `exists("path")` | Loads (None and one Error line if missing) / checks existence only, without loading |
 | `class_of::<T>()` | The `uclass!` class itself. Pass it to functions that take TSubclassOf |
 
@@ -662,6 +662,7 @@ shape.bind("OnComponentBeginOverlap", *self, "on_touch");     // delegate name, 
 
 - Both bind by function name, so they remain when the wasm is swapped. The return value is whether the binding succeeded.
 - A timer calls a function in its own fns that takes no arguments and returns nothing. If there is none, the timer is not set, false is returned, and LogMolt shows `set_timer failed ...`. Setting a timer on the same function again replaces the previous one.
+- The seconds must be above 0. With 0, a negative number or NaN the timer is not set, false is returned, and LogMolt shows `set_timer failed: ... The seconds must be above 0` (UE reads 0 or less as "clear the timer"). Stop a timer with `clear_timer`.
 - A delegate calls a function in fns whose arguments match the delegate's in order. Write the types from the table in [Mapping to UE types](#event-and-data-flow) (an enum is the enum in `ue.rs` or `i32`, uint8 is `i32`, FName and FText are `String`). If they do not match, it is not bound, and LogMolt shows `bind failed: delegate -> function: reason`.
 - Binding the same pair twice still calls the function only once.
 - An RPC fn (`server` and so on) can only be bound to a delegate whose arguments also have the same memory layout. When there is an enum class, a uint8 or enum received as `i32`, an FName or an FText, receive it in an ordinary fn and call the RPC from there.
@@ -868,7 +869,10 @@ The "sample" in the figure refers to the behavior in UI Playground.
 ### Input
 
 - `key_down(ctx, "W")` checks whether a key is held down right now. Call it every frame inside tick. Names are UE key names (`"SpaceBar"`, `"Left"`, `"Escape"`, etc.)
-- There is no event for the moment a key is pressed. Store the previous frame's value in props and compare.
+- `key_pressed(ctx, "F")` is true only once, at the moment the key goes down. Call it every frame inside tick. Mouse buttons work the same way (`"LeftMouseButton"`).
+- `key_pressed` remembers each pair of asker (ctx) and key. Two objects asking about the same key do not take the press from each other. If the same object asks twice in one frame, the second answer is false.
+- The first time `key_pressed` is asked, it answers false even if the key is down. The same holds right after a hot reload, so a key that is being held is not read as a new press.
+- There is no event-style callback for a key press.
 - There are no events for keys, mouse movement, or hover on a UserWidget, and no way to bind them to input actions.
 - To receive keys in a UserWidget, either receive them in the WBP graph and call the Rust fns from nodes, or check `key_down` in tick.
 - Esc during a drag is separate: UE cancels the drag, and `drag_cancelled` is called.
@@ -904,6 +908,24 @@ spawn_task(*self, async move {
 - `delay_real` waits in real time. It keeps going while the game is paused, so use it for effects on a pause screen.
 - `next_frame` keeps going while the game is paused.
 - When the owner is not in a game world (an EngineSubsystem, or a level being edited), `delay` also waits in real time.
+
+The counterparts of a Blueprint Timeline and of the nodes with a clock mark (latent nodes):
+
+```rust
+spawn_task(*self, async move {
+    // t goes from 0.0 to 1.0 over 0.5 seconds. The code after it runs when it ends
+    timeline(0.5, |t| door.set_rotation(Rot::new(0.0, 90.0 * t, 0.0))).await;
+    // Call a latent UE function and wait until it ends. Pass info as the latent_info argument
+    latent(|info| KismetSystemLibrary::delay(*self, 0.3, info)).await;
+});
+```
+
+- `timeline(seconds, |t| ...)` passes `t` (0.0 to 1.0) every frame. The first call comes at once with 0.0, the last one is exactly 1.0, and the code after it continues in that frame. With 0 seconds or less, or NaN, it is called once with 1.0.
+- The clock is the same as `delay` (it stops while paused and follows Global Time Dilation). `timeline_real` runs in real time.
+- To use a curve, pass `t` through it (`get_float_value` of a `CurveFloat`). For reverse playback use `1.0 - t`.
+- `latent(|info| ...)` is for the functions in `ue.rs` that take a `latent_info` argument (`delay`, `move_component_to`, `load_stream_level` and so on). The function is called right where `latent(...)` is written, and `await` waits for its end. Any number of them can wait at the same time.
+- A function whose end never comes keeps waiting. When the level changes, UE drops the latent actions that are running, so that wait never ends.
+- Both keep their state in wasm memory and are lost on a hot swap (like `delay`). If the rest is needed, keep the target value in props and start it again.
 
 | Macro | What it does |
 |---|---|
@@ -1005,6 +1027,7 @@ The fake world holds only objects, locations, props and the record of called fun
 | `spawn`, `add_component`, `load`, widgets | A handle is made. It has no content (no mesh, no look) |
 | `begin_play`, `tick`, events | Not called automatically. Call the function directly from the test (`runner.on_touch(...)`) |
 | Timers and delegates | Only recorded. They are not called when the time comes |
+| `latent` | The wait is only recorded. Calling `mock::finish_latent()` ends everything that is waiting |
 | Collision, physics, BP, Subsystems, networking | None. Decide the answer UE would give with `set_return` |
 
 ### Running tests inside UE
@@ -1142,10 +1165,45 @@ These let you run "edit, wait, read the result" without looking at the editor. F
 |---|---|
 | `LastReload.json` | Written on every build and swap. One round is done when `seq` has advanced and `result` changes from `building` to `reloaded`, `build_failed`, `apply_failed`, or `tool_missing`. `diagnostics` holds cargo errors and warnings (`location` is file:line:column), and `reinstanced` holds the classes that were reinstanced. |
 | `molt.Dump` | Writes `State.json`: the Rust classes (parent, kind of parent, fns, props, events, options) and the Blueprints that inherit them (compile status). |
+| `molt.BpToRust <Blueprint path or folder>` | Writes a draft for rewriting a Blueprint in Rust to `BpToRust/<Blueprint name>.rs` ([Rewriting a Blueprint in Rust](#rewriting-a-blueprint-in-rust)). Without the editor: `-run=MLT_BpToRust -Blueprint=<path>`. |
 | `molt.Props [words ...]` | Writes `Props.json`: the live Rust objects (Rust classes and the Blueprints that inherit them) and the current values of their props, per World. The PIE server and clients are listed as separate Worlds (`kind`, `net_mode`, `pie_instance`). With words, only objects whose name, label, class or Rust type contains one of them. Actors also get `location`. Up to 2000 objects at a time (beyond that, `truncated`). |
 | `molt.Test.PIEStart`, `molt.Test.PIEEnd` | Start PIE in a new window, or end it. The log shows `molt.Test: PIE started` / `ended`. |
 | `molt.Test.Compile <BP path>` | Recompiles a Blueprint. The log shows `molt.Test: compiled <path> status=<status>`. |
 | `molt.Test.Options <placed actor label> <UE name of the prop>` | Builds the list the Details panel shows, the same way, and logs it: `molt.Test: options <name> = a,b,c`. |
+
+### Rewriting a Blueprint in Rust
+
+In the console, run `molt.BpToRust /Game/Folder/BP_Name` (give a folder to do every Blueprint in it). A draft appears at `Saved/Molt/BpToRust/<Blueprint name>.rs` in the project. That is outside the workspace, so writing it does not start a build.
+
+What the draft holds
+
+| Part | How it is made |
+|---|---|
+| The parent, props and fns of `uclass!` | Copied from the Blueprint by machine. props are the names, types and default values of the variables; fns are the shapes of the events and functions |
+| Function bodies | Not written (`todo!()`). The comment above each function lists the steps of the graph, following the execution wires from the top. Read them and write the Rust |
+| Components, timelines (length and keys), event dispatchers, interfaces | Listed in the comment above the class |
+
+How to read the steps
+
+```
+// BP: EventGraph / Open Door
+//   1. Door Control (Timeline: molt::timeline)(New Time = 0.0) <- Play
+//     Update:
+//       2. Set Relative Location [SceneComponent::K2_SetRelativeLocation](Target = Door, New Location X = Lerp(Closed Position X, ...), ...)
+//       3. Get Door2
+//         Is Valid:
+//           4. Set Relative Location [SceneComponent::K2_SetRelativeLocation](Target = Door2, ...)
+```
+
+- A line is `number. node title [Class::Function](input = value)`. A value is the expression wired in, a variable name, an output of an earlier step (`[1].New Track 0`), or the default value of the pin.
+- A node whose execution splits (Branch, Sequence, loops, Timeline) continues indented under each exit. A wire back to a step already visited is `-> number`.
+- `[Class::Function]` is the UE function name. In `ue.rs` it is snake_case without a leading `K2_` (`set_relative_location`). A function of this same Blueprint is `[self.name]`.
+- The marks `(Timeline: molt::timeline)`, `(Latent: molt::latent)` and `(molt::delay)` point to which one of [async, logging and profiling](#async-logging-and-profiling) to write it with.
+- A Blueprint may give a variable and a function the same name, but `uclass!` may not. When they collide, the function gets `_fn` and a `note:` keeps the original name.
+- Something with no Rust type (a class made in Blueprint, for example) is taken as `Object`, and the Blueprint type stays at the end of the line. A variable that could not be copied becomes a comment line.
+- The inside of macros and collapsed graphs is not written. Only the title appears, with `(macro)`.
+
+To move step by step without deleting the Blueprint, make the Rust class, change the Blueprint's parent to it, then move the functions to Rust one at a time and delete them from the Blueprint graph. The Blueprint stays as a shell that holds the Details panel values and the references from other assets.
 
 ### Settings
 
@@ -1300,6 +1358,7 @@ The explanations are in each section. This is only the way to them
 | Read the build result from a file (`LastReload.json`) | [Driving it from scripts or AI](#driving-it-from-scripts-or-ai) |
 | Write the list of classes and BPs to a file (`molt.Dump`) | [Driving it from scripts or AI](#driving-it-from-scripts-or-ai) |
 | Write the current props values to a file (`molt.Props`) | [Driving it from scripts or AI](#driving-it-from-scripts-or-ai) |
+| Make a draft for rewriting a Blueprint in Rust (`molt.BpToRust`) | [Rewriting a Blueprint in Rust](#rewriting-a-blueprint-in-rust) |
 | Start and end PIE, compile a BP (`molt.Test.*`) | [Driving it from scripts or AI](#driving-it-from-scripts-or-ai) |
 | Pause the automatic build during a series of edits (`.molt-hold`) | [Hot reload](#hot-reload) |
 | Test logic without UE (`cargo test`, `molt::mock`) | [Writing tests](#writing-tests) |
@@ -1419,6 +1478,18 @@ The Warning for a call on a destroyed object (the last row above)
 - It does not appear for "nothing" (`Object::NULL`), for `is_valid()`, `cast`, `cast_ue`, or for the batch `locations` and `set_locations`.
 - A destroyed object passed as an argument of a UE function is passed as "nothing" and the function is called. No Warning appears then either (a dedicated entry point is not called when an argument is a destroyed object, and the Warning appears).
 - If you call destroyed objects on purpose and tell them apart by the returned false / None, turn it off with `molt.WarnGone 0` in the console.
+
+### Distorted shapes and missing colour
+
+Things that happened when building a scene by adding components from Rust.
+
+| What you see | Cause | Fix |
+|---|---|---|
+| Instances of an InstancedStaticMesh layer are flattened or stretched into needles | The first component added to an actor becomes its root. If a widely scaled floor or water plane is added first, its scale applies to every component added afterwards | Put the scaled object on its own actor, or add a SceneComponent with scale 1 first so that it is the root |
+| Instances of a layer are black or invisible | The engine material `/Engine/EngineMaterials/EmissiveMeshMaterial` does not show its colour on instanced layers (it does on an ordinary StaticMeshComponent) | Use `/Engine/BasicShapes/BasicShapeMaterial` on layers and add brightness with lights |
+| Long ghost lines trail behind moving instances | `batch_update_instances_transforms` is called with teleport set to true | Pass false for teleport on layers that move every frame |
+| An engine warning about multiple DirectionalLights is drawn on screen | Two DirectionalLights were placed | Use one. If two are needed, call `set_forward_shading_priority(1)` on the main one |
+| cargo succeeds, but loading fails and the class is missing | UE does not distinguish upper and lower case in names. Two props, such as `hp_max` and `hpMax`, become the same name in UE | Rename one of them. LogMolt gives the reason |
 
 ### UMG issues
 

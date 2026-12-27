@@ -508,7 +508,7 @@ fns に下の名前と形で書いた関数は、UE のイベントから呼ば�
 | 親 | UE から呼ばれる fns |
 |---|---|
 | Actor か ActorComponent の子(Pawn・Character・GameModeBase・StaticMeshActor など) | `begin_play()`、`tick(dt: f32)`、`end_play()` |
-| `Hud` の子 | 上の 3 つと `draw_hud()`。キャンバスへの描画(`draw_text` など)は `draw_hud` の中でだけ効く |
+| `Hud` の子 | 上の 3 つと `draw_hud()`。キャンバスへの描画(`draw_text` など)は `draw_hud` の中でだけ効く。`canvas_size()` は、描く座標の右下の端(幅, 高さ)を返す。`draw_hud` の外では None |
 | `UserWidget` | `build_widget()`、`construct()`、`tick(dt: f32)`、ドラッグ&ドロップの 3 つ |
 | `GameInstanceSubsystem`・`WorldSubsystem`・`LocalPlayerSubsystem`・`EngineSubsystem` | `initialize()`、`deinitialize()`。GameInstance と World の物は `tick(dt: f32)`、World の物は `world_begin_play()` も([Subsystem とコマンド](#subsystem-とコマンド)) |
 
@@ -612,7 +612,7 @@ ue_prop!(player, "/Script/Engine.PlayerController", "bShowMouseCursor", bool).se
 | `spawn::<T>(ctx, 位置)` / `spawn_class::<T>(ctx, "クラスのパス", 位置)` | `uclass!` のクラス / UE のクラスを置く |
 | `actor.add_component::<T>("名前")` | コンポーネントを足す。そのままでは置けない型(`PrimitiveComponent` など UE の抽象クラス)は足さずに None |
 | `create_widget::<T>(ctx)` / `create_widget_of::<T>(ctx, "クラスのパス")` | UserWidget を作る |
-| `new_object::<T>(持ち主)` / `new_object_of::<T>(持ち主, "クラスのパス")` | Object を親にしたクラスの実物を作る。持ち主が消えると一緒に消える |
+| `new_object::<T>(持ち主)` / `new_object_of::<T>(持ち主, "クラスのパス")` | Object を親にしたクラスの実物を作る。持ち主が消えると一緒に消える。Actor のクラスは作らずに None(`new_object failed ...`)。Actor は `spawn`・`spawn_class` で置く |
 | `load::<T>("パス")` / `exists("パス")` | 読む(無ければ None と Error 1 行)/ 読み込まずに有無だけを見る |
 | `class_of::<T>()` | `uclass!` のクラスそのもの。TSubclassOf を受け取る関数に渡す |
 
@@ -664,6 +664,7 @@ shape.bind("OnComponentBeginOverlap", *self, "on_touch");     // デリゲート
 
 - どちらも関数の名前でバインドするので、wasm を差し替えても残る。戻り値は、バインドできたかどうか
 - タイマーが呼ぶのは、自分の fns にある、引数も戻り値も無い関数。あると掛けずに false が返り、LogMolt に `set_timer failed ...` が出る。同じ関数に掛け直すと、前の分は消える
+- 秒数は 0 より大きい数。0 以下と NaN は掛けずに false が返り、LogMolt に `set_timer failed: ... The seconds must be above 0` が出る(UE は 0 以下を「タイマーを消す」と読むため)。止めるのは `clear_timer`
 - デリゲートが呼ぶのは、fns にあり、引数がデリゲートと同じ並びの関数。型は [UE の型との対応](#イベントとデータの流れ) の表で書く(enum は `ue.rs` の enum か `i32`、uint8 は `i32`、FName・FText は `String`)。合わなければバインドせず、LogMolt に `bind failed: デリゲート -> 関数: 理由` が出る
 - 同じ組を 2 回バインドしても、呼ばれるのは 1 回
 - RPC の fns(`server` など)にバインドできるのは、引数のメモリの形まで同じデリゲートだけ。enum class・`i32` で受ける uint8 と enum・FName・FText の引数があるときは、ふつうの fns で受けて、そこから RPC を呼ぶ
@@ -870,7 +871,10 @@ uclass! {
 ### 入力
 
 - `key_down(ctx, "W")` で、キーが今押されているかを見る。tick の中で毎フレーム見る。名前は UE のキーの名前(`"SpaceBar"`・`"Left"`・`"Escape"` など)
-- 押された瞬間のイベントは無い。前のフレームの値を props に置いて比べる
+- `key_pressed(ctx, "F")` は、押された瞬間の 1 回だけ true。tick の中で毎フレーム聞く。マウスのボタンも同じ(`"LeftMouseButton"`)
+- `key_pressed` は「聞いた物(ctx)とキー」の組ごとに覚える。別の物が同じキーを聞いても取り合わない。同じ物が 1 フレームに 2 回聞くと、2 回目は false
+- `key_pressed` を初めて聞いた回は、押されていても false。ホットリロードの直後も同じで、押しっぱなしのキーを「今押した」と読まない
+- 押された瞬間をイベントで受ける口は無い
 - UserWidget のキー・マウスの移動・ホバーのイベントと、入力のアクションにバインドする口は無い
 - UserWidget でキーを受けたいときは、WBP のグラフで受けて Rust の fns をノードで呼ぶか、tick で `key_down` を見る
 - ドラッグ中の Esc は別で、UE がドラッグをやめさせ、`drag_cancelled` が呼ばれる
@@ -906,6 +910,24 @@ spawn_task(*self, async move {
 - `delay_real` は本当の時間で待つ。一時停止の間も進むので、ポーズ画面の演出に使う
 - `next_frame` は一時停止の間も進む
 - 持ち主がゲームのワールドに居ないとき(EngineSubsystem、編集中のレベル)は、`delay` も本当の時間で待つ
+
+BP の Timeline と、時計の印が付くノード(Latent)に当たる物
+
+```rust
+spawn_task(*self, async move {
+    // 0.5 秒かけて、t が 0.0 から 1.0 へ進む。終わると続きが走る
+    timeline(0.5, |t| door.set_rotation(Rot::new(0.0, 90.0 * t, 0.0))).await;
+    // UE の Latent の関数を呼び、終わるまで待つ。info は latent_info の引数へそのまま渡す
+    latent(|info| KismetSystemLibrary::delay(*self, 0.3, info)).await;
+});
+```
+
+- `timeline(秒, |t| ...)` は、毎フレーム `t`(0.0 から 1.0)を渡す。最初は待たずに 0.0 で 1 回、最後はちょうど 1.0 で 1 回呼び、そのフレームに続きへ進む。秒数が 0 以下か NaN なら、1.0 で 1 回だけ呼ぶ
+- 時計は `delay` と同じ(一時停止で止まり、Global Time Dilation に従う)。`timeline_real` は本当の時間で進む
+- カーブを使うときは、`t` をカーブに通す(`CurveFloat` の `get_float_value`)。逆再生は `1.0 - t`
+- `latent(|info| ...)` は、`ue.rs` の関数のうち `latent_info` の引数を持つ物(`delay`・`move_component_to`・`load_stream_level` など)に使う。関数は `latent(...)` を書いた所ですぐ呼ばれ、`await` は終わりを待つ。同時にいくつでも待てる
+- 終わりが来ない関数は待ち続ける。レベルを移ると UE は走っている Latent の処理を捨てるので、その待ちは明けない
+- どちらも途中の状態は wasm のメモリにあり、差し替えで消える(`delay` と同じ)。続きが要る物は、行き先の値を props に置いて掛け直す
 
 | マクロ | すること |
 |---|---|
@@ -1007,6 +1029,7 @@ mod tests {
 | `spawn`・`add_component`・`load`・ウィジェット | ハンドルができる。中身(メッシュや見た目)は無い |
 | `begin_play`・`tick`・イベント | 自動では呼ばれない。テストから関数を直に呼ぶ(`runner.on_touch(...)`) |
 | タイマー・デリゲート | 記録だけ。時間が来ても呼ばれない |
+| `latent` | 待ちが記録されるだけ。`mock::finish_latent()` を呼ぶと、待っている物が全部終わった事になる |
 | 当たり判定・物理・BP・Subsystem・ネット | 無い。UE が返すはずの答えは `set_return` で決める |
 
 ### UE の中でテストを流す
@@ -1145,9 +1168,44 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | `LastReload.json` | ビルドと差し替えのたびに書く。`seq` が進み、`result` が `building` から `reloaded`・`build_failed`・`apply_failed`・`tool_missing` に変わったら 1 回分が終わり。`diagnostics` に cargo のエラーと警告(`location` はファイル:行:列)、`reinstanced` に置き直したクラス |
 | `molt.Dump` | `State.json` に、Rust のクラス(親・親の種類・fns・props・events・options)と、それを継いだ BP(コンパイルの状態)を書く |
 | `molt.Props [語 ...]` | `Props.json` に、今ある Rust の実物(Rust のクラスとそれを継いだ BP)と props の今の値を、World ごとに書く。PIE のサーバーとクライアントは別の World として並ぶ(`kind`・`net_mode`・`pie_instance`)。語を付けると、名前・ラベル・クラス・Rust の型名にどれかを含む物だけ。アクターは `location` も。1 回に 2000 個まで(超えたら `truncated`) |
+| `molt.BpToRust <BP のパスかフォルダー>` | BP を Rust に書き直すための下書きを `BpToRust/<BP の名前>.rs` に書く([Blueprint を Rust に書き直す](#blueprint-を-rust-に書き直す))。エディタを開かないときは `-run=MLT_BpToRust -Blueprint=<パス>` |
 | `molt.Test.PIEStart`・`molt.Test.PIEEnd` | PIE を新しい窓で始める・終える。ログに `molt.Test: PIE started` / `ended` |
 | `molt.Test.Compile <BP のパス>` | BP をコンパイルし直す。ログに `molt.Test: compiled <パス> status=<状態>` |
 | `molt.Test.Options <置いた物の名前> <props の UE の名前>` | 詳細パネルが出す一覧を、同じ作り方で作ってログに出す。`molt.Test: options <名前> = a,b,c` |
+
+### Blueprint を Rust に書き直す
+
+コンソールで `molt.BpToRust /Game/Folder/BP_Name`(フォルダーを渡すと、中の BP を全部)。下書きがプロジェクトの `Saved/Molt/BpToRust/<BP の名前>.rs` にできる。ワークスペースの外なので、書いてもビルドは始まらない
+
+下書きの中身
+
+| 部分 | どう作られるか |
+|---|---|
+| `uclass!` の親・props・fns | BP から機械で写す。props は変数の名前・型・初期値、fns はイベントと関数の形 |
+| 関数の中身 | 書かれない(`todo!()`)。その関数の上のコメントに、グラフの実行線を上からたどった手順が並ぶ。これを読んで Rust を書く |
+| コンポーネント・Timeline(長さとキー)・イベントディスパッチャー・インターフェース | クラスの上のコメントに並ぶ |
+
+手順の読み方
+
+```
+// BP: EventGraph / Open Door
+//   1. Door Control (Timeline: molt::timeline)(New Time = 0.0) <- Play
+//     Update:
+//       2. Set Relative Location [SceneComponent::K2_SetRelativeLocation](Target = Door, New Location X = Lerp(Closed Position X, ...), ...)
+//       3. Get Door2
+//         Is Valid:
+//           4. Set Relative Location [SceneComponent::K2_SetRelativeLocation](Target = Door2, ...)
+```
+
+- 1 行は「番号. ノードの題 [クラス::関数](入力 = 値)」。値は、つながった先の式・変数名・前の手順の出力(`[1].New Track 0`)・ピンの既定値
+- 実行線が分かれるノード(Branch・Sequence・ループ・Timeline)は、出口ごとに字下げして続く。もう通った手順へ戻る線は `-> 番号`
+- `[クラス::関数]` は UE の関数の名前。`ue.rs` では snake_case で、先頭の `K2_` は取れている(`set_relative_location`)。この BP 自身の関数は `[self.名前]`
+- `(Timeline: molt::timeline)`・`(Latent: molt::latent)`・`(molt::delay)` の印は、[async とログと計測](#async-とログと計測) のどれで書くかを指す
+- BP は変数と関数に同じ名前を付けられるが、`uclass!` では書けない。重なったときは関数の側に `_fn` が付き、`note:` に元の名前が残る
+- Rust に型が無い物(BP で作ったクラスなど)は `Object` で受け、行の後ろに BP の型が残る。写せなかった変数は、コメントの行になる
+- マクロの中身と、畳んだグラフ(Collapsed Graph)の中身は出ない。題だけが `(macro)` 付きで出る
+
+BP を消さずに進めるときは、Rust のクラスを作って BP の親をそれに替え、関数を 1 つずつ Rust へ移して BP のグラフから消す。BP は、詳細パネルの値とほかのアセットからの参照を持つ殻として残る
 
 ### 設定
 
@@ -1302,6 +1360,7 @@ Shipping で出す画面は、`Config/DefaultEngine.ini` の `[/Script/EngineSet
 | ビルドの結果をファイルで読む(`LastReload.json`) | [スクリプトや AI から動かす](#スクリプトや-ai-から動かす) |
 | クラスと BP の一覧をファイルに書く(`molt.Dump`) | [スクリプトや AI から動かす](#スクリプトや-ai-から動かす) |
 | 今の props の値をファイルに書く(`molt.Props`) | [スクリプトや AI から動かす](#スクリプトや-ai-から動かす) |
+| BP を Rust に書き直す下書きを作る(`molt.BpToRust`) | [Blueprint を Rust に書き直す](#blueprint-を-rust-に書き直す) |
 | PIE を始める・終える、BP をコンパイルする(`molt.Test.*`) | [スクリプトや AI から動かす](#スクリプトや-ai-から動かす) |
 | 続けて書き換える間、自動ビルドを止める(`.molt-hold`) | [ホットリロード](#ホットリロード) |
 | UE なしでロジックをテストする(`cargo test`・`molt::mock`) | [テストを書く](#テストを書く) |
@@ -1421,6 +1480,18 @@ Shipping で出す画面は、`Config/DefaultEngine.ini` の `[/Script/EngineSet
 - 「無い」(`Object::NULL`)を相手にしたとき、`is_valid()`・`cast`・`cast_ue`、まとめて読み書きする `locations`・`set_locations` では出ない
 - UE の関数の引数に渡した消えた物は「無い」として渡り、関数は呼ばれる。このときも出ない(専用の口は、引数が消えた物なら呼ばれず、Warning が出る)
 - 消えた物を呼んで、戻り値の false / None で見分ける書き方を使うときは、コンソールで `molt.WarnGone 0` にして止める
+
+### 形が歪む・色が出ない
+
+Rust から部品を足して画面を組むときに起きた物
+
+| 見える事 | 原因 | 直し方 |
+|---|---|---|
+| まとめて描く層(InstancedStaticMesh)の実体が潰れる・針のように伸びる | アクターに最初に足した部品が、そのアクターの根になる。大きく広げた床や水面を先に足すと、その倍率が後から足した部品の全部に掛かる | 広げる物は別のアクターに置く。または、倍率 1 の SceneComponent を最初に足して根にする |
+| 層の実体が黒い・見えない | エンジンの `/Engine/EngineMaterials/EmissiveMeshMaterial` は、まとめて描く層では色が出ない(ふつうの StaticMeshComponent では出る) | 層には `/Engine/BasicShapes/BasicShapeMaterial` を使い、明るさは光で足す |
+| 層の実体を動かすと、長い残像の線が出る | `batch_update_instances_transforms` の teleport を true にしている | 毎フレーム動かす層は teleport を false にする |
+| 画面に、DirectionalLight が複数あるというエンジンの警告の字が出る | DirectionalLight を 2 つ置いた | 1 つにする。2 つ要るなら、主の方に `set_forward_shading_priority(1)` |
+| cargo は通るのに、読み込みで失敗してクラスが出ない | UE は名前の大文字と小文字を区別しない。`hp_max` と `hpMax` のように、UE の名前に直すと同じになる props がある | 片方の名前を変える。理由は LogMolt に出る |
 
 ### UMG で起きること
 
