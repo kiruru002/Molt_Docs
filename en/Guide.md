@@ -1212,7 +1212,9 @@ What the output holds
 | Construction script | Becomes a function named `construction_script` |
 | The top of `begin_play` | Lines that call `build_components`, bind the component events, and call `construction_script`, in that order. If the Blueprint has no BeginPlay, a `begin_play` is added |
 | Timelines | The keys of the tracks become `const`s, the current time becomes props, and the functions `name_play(forward, restart)`, `name_stop()`, `name_update(time)` and `name_finished()` are made |
-| The head of the file | The parent, interfaces, components and timelines, the number of functions written (`written by machine: 7 of 7 functions`), and the result of `cargo check` |
+| Replicated variables and RPCs | Replicated and RepNotify variables become `=> replicated(condition, notify = function)` on the props; events set to Run on Server and the like become `server`, `client` or `multicast` fns (`unreliable` unless Reliable is on). An Actor or component with Replicates on gets `replicated` on the class line |
+| Macros that keep state | DoOnce, FlipFlop and Gate each add one bool prop per macro (`do_once_1`, `flip_flop_1`, `gate_1`) |
+| The head of the file | The parent, interfaces, components, input nodes and timelines, the number of functions written (`written by machine: 7 of 7 functions`), and the result of `cargo check` |
 
 After writing, the output is run through `cargo check` on the spot. Only the functions that did not pass go back to `todo!()`, with the compiler's line as the reason. When the head says `cargo check: passed`, the file compiles as it is. The first run takes about a minute to compile molt; later runs take a few seconds. `molt.BpToRust <path> -nocheck` (`-NoCheck` for the commandlet) skips it.
 
@@ -1224,24 +1226,32 @@ Nodes the machine writes
 | Reading and writing variables | Own variables are `self.name().get()` and `.set()`; variables of the parent or of another object are `ue_prop!` |
 | Branch, Sequence, Switch (enum, int, string) | `if`, statements in order, `match` |
 | Cast | `cast_ue::<T>()`. To a class made in Blueprint: `cast_class::<nearest UE type>("class path")` |
-| ForEachLoop, ForLoop, WhileLoop | `for`, `while` |
+| ForEachLoop, ForLoop, WhileLoop, the With Break variants, reverse ForEach | `for`, `while`. Break leaves that loop with `break 'loop_1` |
+| DoOnce, FlipFlop, Gate | An `if` on the prop. Reset, Open, Close and Toggle write the prop |
 | Make, Break, split struct pins, Select, Make Array | A struct expression, a field read, `if` or `match`, `vec![]` |
-| Array Length, Get, Contains, Find, Add, Add Unique, Clear | `Vec` operations. Add and Clear only when the array is a variable |
-| Functions and custom events of this Blueprint | `self.name(...)` |
+| Format Text (with the format written on the pin) | `format!` |
+| Array Length, Get, Contains, Find, Identical, Add, Add Unique, Insert, Set Array Elem, Append, Remove Item, Remove Index, Clear | `Vec` operations. Nodes that change the array only when it is a variable |
+| Set Add, Add Items, Remove, Contains, Length, To Array, Clear | `Vec` operations (a set is held as a `Vec`). Nodes that change the set only when it is a variable |
+| Map Add, Remove, Find, Contains, Keys, Values, Length, Clear | `HashMap` operations. Nodes that change the map only when it is a variable |
+| Functions and custom events of this Blueprint | `self.name(...)`. RPC events are `rpc!(self.name(...))` |
 | Functions of another Blueprint | `bp_fn!` |
 | Call and Bind of an event dispatcher | `self.name(...)`, `obj.bind("Name", self, "rust_fn")` |
 | Add Component | `add_component_at` (with a place), `add_component_with` |
 | Spawn Actor from Class (with the class picked on the pin) | `spawn_class` |
+| Create Widget, Construct Object from Class (with the class picked on the pin) | `create_widget_of`, `new_object_of` |
+| Set Timer by Event (the event is one of this Blueprint with no inputs, and the handle is not used) | `self.set_timer("function", seconds, looping)` |
 | Delay, Latent functions | `delay(...).await`, `latent(|info| ...).await`. Everything after it is wrapped in `spawn_task(self, async move { ... })` |
 | Timeline (float tracks; Play, Play from Start, Reverse, Reverse from End, Stop) | The functions in the table above |
-| Collapsed graphs, macros | Expanded in place |
+| Collapsed graphs, other macros | Expanded in place |
 
 What is not written (the function becomes `todo!()`)
 
 - Calls to interface functions (Molt has no door for interfaces), and Unbind of a delegate.
 - A Timeline that loops or plays by itself, vector, color and event tracks, and Set New Time.
-- Macros that keep state (DoOnce, FlipFlop, Gate and the like), and a loop made by wiring execution back to an earlier step.
-- A wait inside a function that returns a value, Spawn Actor that passes Expose on Spawn variables, and a call to the parent's function when it has a body.
+- MultiGate, and a loop made by wiring execution back to an earlier step.
+- A wait inside a function that returns a value, Spawn Actor and Create Widget that pass Expose on Spawn variables, and a call to the parent's function when it has a body.
+- Set Timer by Event when its timer handle is used (Molt timers are set and cleared by function name), Format Text with a wired format, and Set Array Elem with Size to Fit on.
+- Input nodes (keys and input actions). They are not written as entries and are listed at the head of the file as `// input:`. Ask `key_pressed` in tick, or keep the input on the UE side and call a fn from there.
 - Functions that are not in `ue.rs` (the reason is in `molt/ue_skipped.txt`).
 
 Where the shape differs from the Blueprint
@@ -1250,6 +1260,10 @@ Where the shape differs from the Blueprint
 |---|---|
 | Component tree and construction script | Built and run at the top of `begin_play`. It is not built yet when placed in the editor |
 | Delay | When called again while waiting, a Blueprint drops the later call. The Rust waits once per call |
+| Writing a RepNotify variable | A line that calls the OnRep function follows the write. A Blueprint's Set w/ Notify calls OnRep on the spot, while Molt's `notify` is called only where the value arrives |
+| Format Text | Numbers come out the Rust way. A Blueprint writes 1000 as "1,000" |
+| Create Widget | The Owning Player pin is not used; the object itself is passed |
+| Set | Held as a `Vec`, in the order items were added |
 | Names | When a variable and a function collide, the function gets `_fn`; when two variables collide, the later one gets `_2`; Rust keywords (`box`, `type` and the like) get a trailing `_` |
 | Something with no Rust type (a class made in Blueprint, for example) | Taken as the nearest parent that has a type; the Blueprint type stays at the end of the line |
 | Assets passed as text | Assets named in `load("path")` and in the values of `add_component_with` are not packaged unless something else references them. Add them to Additional Asset Directories to Cook in Project Settings |
@@ -1270,6 +1284,8 @@ How to read the steps of a function that became `todo!()`
 - In the step comments, macros and collapsed graphs appear by title only.
 
 For the door Blueprint of the engine template (component tree, construction script, Timeline, overlap events, Add Component), all 7 functions were written. The output was put into a game without any hand edits and run side by side with the original: the meshes it builds are placed the same, the open and closed positions are the same, and so are the panel positions when the door is set to two panels.
+
+A Blueprint that gathers replicated variables, RPCs, DoOnce, FlipFlop, Gate, Format Text, map, set, array, a loop with Break, Set Timer by Event and Construct Object had all 20 of its functions written. Calling the same events in the same order on the original and on the output left every variable with the same value. This was run on one machine; behaviour across the network has not been looked at.
 
 To move step by step without deleting the Blueprint, make the Rust class, change the Blueprint's parent to it, then move the functions to Rust one at a time and delete them from the Blueprint graph. The Blueprint stays as a shell that holds the Details panel values and the references from other assets.
 

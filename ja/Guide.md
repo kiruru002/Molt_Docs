@@ -1214,7 +1214,9 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | コンストラクションスクリプト | `construction_script` という関数になる |
 | `begin_play` の先頭 | `build_components`、コンポーネントのイベントのバインド、`construction_script` の順に呼ぶ行が入る。BP に BeginPlay が無ければ `begin_play` が足される |
 | Timeline | トラックのキーが `const`、今の時間が props になり、`名前_play(forward, restart)`・`名前_stop()`・`名前_update(time)`・`名前_finished()` の関数ができる |
-| ファイルの頭 | 親・インターフェース・コンポーネント・Timeline の一覧、書けた関数の数(`written by machine: 7 of 7 functions`)、`cargo check` の結果 |
+| 送る変数と RPC | Replicated・RepNotify の変数は props の `=> replicated(条件, notify = 関数)`、Run on Server などのイベントは fns の `server`・`client`・`multicast`(Reliable でなければ `unreliable`)。Replicates を入れた Actor・コンポーネントは、クラスの行に `replicated` |
+| 状態を持つマクロ | DoOnce・FlipFlop・Gate は、マクロ 1 つにつき bool の props が 1 つ足される(`do_once_1`・`flip_flop_1`・`gate_1`) |
+| ファイルの頭 | 親・インターフェース・コンポーネント・入力のノード・Timeline の一覧、書けた関数の数(`written by machine: 7 of 7 functions`)、`cargo check` の結果 |
 
 書き終えた後、出力はその場で `cargo check` に掛かる。通らなかった関数だけが `todo!()` に戻り、コンパイラの 1 行が理由として残る。頭の行が `cargo check: passed` なら、そのファイルはそのままコンパイルが通る。初回は molt のコンパイルで 1 分ほど、2 回目からは数秒。`molt.BpToRust <パス> -nocheck`(コマンドレットは `-NoCheck`)で省ける
 
@@ -1226,24 +1228,32 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | 変数の読み書き | 自分の変数は `self.name().get()`・`.set()`、親やほかの物の変数は `ue_prop!` |
 | Branch・Sequence・Switch(enum・整数・文字列) | `if`・並べた文・`match` |
 | Cast | `cast_ue::<T>()`。BP で作ったクラスへは `cast_class::<一番近い UE の型>("クラスのパス")` |
-| ForEachLoop・ForLoop・WhileLoop | `for`・`while` |
+| ForEachLoop・ForLoop・WhileLoop、中断つき(With Break)、逆順の ForEach | `for`・`while`。Break は、その輪を抜ける `break 'loop_1` |
+| DoOnce・FlipFlop・Gate | props の印を見る `if`。Reset・Open・Close・Toggle は印を書き換える |
 | Make・Break・ピンを分けた構造体・Select・Make Array | 構造体の式・項目の読み出し・`if` か `match`・`vec![]` |
-| 配列の Length・Get・Contains・Find・Add・Add Unique・Clear | `Vec` の操作。Add と Clear は、配列が変数のときだけ |
-| この BP の関数・カスタムイベント | `self.name(...)` |
+| Format Text(書式をピンに書いてある物) | `format!` |
+| 配列の Length・Get・Contains・Find・Identical・Add・Add Unique・Insert・Set Array Elem・Append・Remove Item・Remove Index・Clear | `Vec` の操作。中身を変える物は、配列が変数のときだけ |
+| 集合の Add・Add Items・Remove・Contains・Length・To Array・Clear | `Vec` の操作(集合は `Vec` で持つ)。中身を変える物は、集合が変数のときだけ |
+| マップの Add・Remove・Find・Contains・Keys・Values・Length・Clear | `HashMap` の操作。中身を変える物は、マップが変数のときだけ |
+| この BP の関数・カスタムイベント | `self.name(...)`。RPC のイベントは `rpc!(self.name(...))` |
 | ほかの BP の関数 | `bp_fn!` |
 | イベントディスパッチャーの Call・Bind | `self.name(...)`・`obj.bind("名前", self, "rust_fn")` |
 | Add Component | `add_component_at`(場所つき)・`add_component_with` |
 | Spawn Actor from Class(クラスをピンで選んである物) | `spawn_class` |
+| Create Widget・Construct Object from Class(クラスをピンで選んである物) | `create_widget_of`・`new_object_of` |
+| Set Timer by Event(相手がこの BP の入力なしのイベントで、ハンドルを使っていない物) | `self.set_timer("関数", 秒, 繰り返すか)` |
 | Delay・Latent の関数 | `delay(...).await`・`latent(|info| ...).await`。そこから後ろは `spawn_task(self, async move { ... })` に包まれる |
 | Timeline(float のトラック、Play・Play from Start・Reverse・Reverse from End・Stop) | 上の表の関数 |
-| 畳んだグラフ・マクロ | 中身をその場に展開する |
+| 畳んだグラフ・ほかのマクロ | 中身をその場に展開する |
 
 書かれない物(その関数は `todo!()` になる)
 
 - インターフェースの関数の呼び出し(Molt にインターフェースの口が無い)、デリゲートの Unbind
 - ループする Timeline・自動で始まる Timeline・ベクトルや色やイベントのトラック・Set New Time
-- 状態を持つマクロ(DoOnce・FlipFlop・Gate など)、実行線を前の手順へ戻して作った輪
-- 戻り値のある関数の中の待ち、Expose on Spawn の変数を渡す Spawn Actor、親の関数の呼び出し(中身のある物)
+- MultiGate、実行線を前の手順へ戻して作った輪
+- 戻り値のある関数の中の待ち、Expose on Spawn の変数を渡す Spawn Actor・Create Widget、親の関数の呼び出し(中身のある物)
+- タイマーのハンドルを使う Set Timer by Event(Molt のタイマーは関数の名前で掛けて止める)、書式をつないで渡す Format Text、Size to Fit を入れた Set Array Elem
+- 入力のノード(キー・入力アクション)。入口として書かれず、ファイルの頭に `// input:` で並ぶ。tick の中で `key_pressed` を聞くか、入力は UE の側に残してそこから fns を呼ぶ
 - `ue.rs` に出ていない関数(理由は `molt/ue_skipped.txt`)
 
 BP と形が変わる所
@@ -1252,6 +1262,10 @@ BP と形が変わる所
 |---|---|
 | コンポーネントの木とコンストラクションスクリプト | `begin_play` の頭で組む・走る。エディタに置いた時点では、まだ組み上がらない |
 | Delay | 待っている間にもう 1 度呼ばれると、BP は後の呼び出しを捨てる。Rust は呼ばれた分だけ待つ |
+| RepNotify の変数に書く | 書いた行の次に、OnRep の関数を呼ぶ行が入る。BP の Set w/ Notify は書いたその場でも OnRep を呼ぶが、Molt の `notify` は値が届いた側でだけ呼ばれるため |
+| Format Text | 数は Rust の書き方で出る。BP は 1000 を「1,000」と区切る |
+| Create Widget | Owning Player のピンは使わず、自分を渡す |
+| 集合(Set) | `Vec` で持つ。並びは足した順 |
 | 名前 | 変数と関数の名前が重なると関数の側に `_fn`、変数どうしが重なると後の物に `_2`、Rust の予約語(`box`・`type` など)は後ろに `_` |
 | Rust に型が無い物(BP で作ったクラスなど) | 型がある一番近い親で受け、行の後ろに BP の型が残る |
 | 文字で渡したアセット | `load("パス")` と `add_component_with` の値にあるアセットは、ほかから参照されていなければパッケージに入らない。プロジェクト設定の Additional Asset Directories to Cook に入れる |
@@ -1272,6 +1286,8 @@ BP と形が変わる所
 - 手順のコメントでは、マクロと畳んだグラフは題だけが出る
 
 エンジンのテンプレートの扉の BP(コンポーネントの木・コンストラクションスクリプト・Timeline・重なりのイベント・Add Component)は、7 つの関数が全部書かれた。出力を手直しせずにゲームへ入れ、元の BP と並べて動かすと、組み上がったメッシュの置き方、開いた・閉じた場所、扉を 2 枚にしたときの板の場所が同じになった
+
+送る変数・RPC・DoOnce・FlipFlop・Gate・Format Text・マップ・集合・配列・中断つきの輪・Set Timer by Event・Construct Object を 1 つに集めた BP は、20 個の関数が全部書かれた。元の BP と同じ順にイベントを呼ぶと、終わりの変数の値が全部同じになった。1 台で動かした結果で、ネット越しの動きは見ていない
 
 BP を消さずに進めるときは、Rust のクラスを作って BP の親をそれに替え、関数を 1 つずつ Rust へ移して BP のグラフから消す。BP は、詳細パネルの値とほかのアセットからの参照を持つ殻として残る
 
