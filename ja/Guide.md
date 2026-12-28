@@ -468,7 +468,7 @@ UI Playground の「Click me」を押したときの流れ。Rust は UE 側の 
 - UE 側から見ると、Rust の fns は 1 つずつが本物の UE の関数。BP・タイマー・デリゲートは、相手が Rust だと知らずに呼ぶ
 - wasm の差し替えと async の 1 歩は、フレームの頭で行う。Rust の関数の途中では入れ替わらない
 - ハンドルは生ポインタではない。消えた物のハンドルで呼んでも落ちず、false / None / 0 の値が返る。Shipping 以外では、そのとき LogMolt に Warning が出る([呼んでも何も起きない](#呼んでも何も起きない))。`Option<T>` で受けると、消えた物は None になる
-- `obj.cast::<T>()` は `uclass!` の型へ、`obj.cast_ue::<T>()` は UE のクラスへ、確かめて読み替える。「無い」を渡すときは `Object::NULL`
+- `obj.cast::<T>()` は `uclass!` の型へ、`obj.cast_ue::<T>()` は UE のクラスへ、確かめて読み替える。BP で作ったクラスかどうかは `obj.cast_class::<T>("クラスのパス")`(T は受ける型)。`or_null::<T, _>(option)` は `Option` のハンドルを、None なら「無い」のハンドルにして返す(「無い」への呼び出しは何もしない)。「無い」を渡すときは `Object::NULL`
 
 UE の型との対応(props、fns の引数と戻り値、UE の関数の包みで同じ)
 
@@ -611,6 +611,8 @@ ue_prop!(player, "/Script/Engine.PlayerController", "bShowMouseCursor", bool).se
 |---|---|
 | `spawn::<T>(ctx, 位置)` / `spawn_class::<T>(ctx, "クラスのパス", 位置)` | `uclass!` のクラス / UE のクラスを置く |
 | `actor.add_component::<T>("名前")` | コンポーネントを足す。そのままでは置けない型(`PrimitiveComponent` など UE の抽象クラス)は足さずに None |
+| `actor.add_component_with::<T>("クラスのパス", "名前", 親, &[("プロパティ", "値")])` | 設定つきで足す。値は UE の書き方(詳細パネルでコピーした形)で、世界に現れる前に入る。親が `Object::NULL` ならルートに付き、ルートが無ければこれがルートになる。無い名前・読めない値はその 1 つだけ飛ばしてログに出す |
+| `actor.add_component_at::<T>(..., &transform)` | 同じ物に、親から見た場所を足した形。場所も現れる前に入るので、Mobility が Static のコンポーネントも置ける |
 | `create_widget::<T>(ctx)` / `create_widget_of::<T>(ctx, "クラスのパス")` | UserWidget を作る |
 | `new_object::<T>(持ち主)` / `new_object_of::<T>(持ち主, "クラスのパス")` | Object を親にしたクラスの実物を作る。持ち主が消えると一緒に消える。Actor のクラスは作らずに None(`new_object failed ...`)。Actor は `spawn`・`spawn_class` で置く |
 | `load::<T>("パス")` / `exists("パス")` | 読む(無ければ None と Error 1 行)/ 読み込まずに有無だけを見る |
@@ -1193,57 +1195,83 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | `LastReload.json` | ビルドと差し替えのたびに書く。`seq` が進み、`result` が `building` から `reloaded`・`build_failed`・`apply_failed`・`tool_missing` に変わったら 1 回分が終わり。`diagnostics` に cargo のエラーと警告(`location` はファイル:行:列)、`reinstanced` に置き直したクラス |
 | `molt.Dump` | `State.json` に、Rust のクラス(親・親の種類・fns・props・events・options)と、それを継いだ BP(コンパイルの状態)を書く |
 | `molt.Props [語 ...]` | `Props.json` に、今ある Rust の実物(Rust のクラスとそれを継いだ BP)と props の今の値を、World ごとに書く。PIE のサーバーとクライアントは別の World として並ぶ(`kind`・`net_mode`・`pie_instance`)。語を付けると、名前・ラベル・クラス・Rust の型名にどれかを含む物だけ。アクターは `location` も。1 回に 2000 個まで(超えたら `truncated`) |
-| `molt.BpToRust <BP のパスかフォルダー>` | BP を Rust に書き直すための下書きを `BpToRust/<BP の名前>.rs` に書く([Blueprint を Rust に書き直す](#blueprint-を-rust-に書き直す))。エディタを開かないときは `-run=MLT_BpToRust -Blueprint=<パス>` |
+| `molt.BpToRust <BP のパスかフォルダー>` | BP を Rust にして `BpToRust/<BP の名前>.rs` に書く。書けた関数は本体まで、書けない関数は手順のコメントつきの `todo!()`([Blueprint を Rust に書き直す](#blueprint-を-rust-に書き直す))。エディタを開かないときは `-run=MLT_BpToRust -Blueprint=<パス>` |
 | `molt.Test.PIEStart`・`molt.Test.PIEEnd` | PIE を新しい窓で始める・終える。ログに `molt.Test: PIE started` / `ended` |
 | `molt.Test.Compile <BP のパス>` | BP をコンパイルし直す。ログに `molt.Test: compiled <パス> status=<状態>` |
 | `molt.Test.Options <置いた物の名前> <props の UE の名前>` | 詳細パネルが出す一覧を、同じ作り方で作ってログに出す。`molt.Test: options <名前> = a,b,c` |
 
 ### Blueprint を Rust に書き直す
 
-コンソールで `molt.BpToRust /Game/Folder/BP_Name`(フォルダーを渡すと、中の BP を全部)。下書きがプロジェクトの `Saved/Molt/BpToRust/<BP の名前>.rs` にできる。ワークスペースの外なので、書いてもビルドは始まらない
+コンソールで `molt.BpToRust /Game/Folder/BP_Name`(フォルダーを渡すと、中の BP を全部)。プロジェクトの `Saved/Molt/BpToRust/<BP の名前>.rs` に、その BP を Rust にした物ができる。ワークスペースの外なので、書いてもビルドは始まらない。使うときは `game/src` に写し、`lib.rs` に `mod` を足し、クラスを `module!` に並べる
 
-下書きの中身
+出力の中身
 
 | 部分 | どう作られるか |
 |---|---|
-| `uclass!` の親・props・fns | BP から機械で写す。props は変数の名前・型・初期値、fns はイベントと関数の形 |
-| 関数の中身 | 書かれない(`todo!()`)。その関数の上のコメントに、グラフの実行線を上からたどった手順が並ぶ。これを読んで Rust を書く |
-| コンポーネント | クラスの上のコメントに、名前・型・親と、BP で変えてある設定(メッシュ・当たりの設定・場所など)が並ぶ |
-| Timeline | 長さと、float のトラックごとのキーの並び。`const NEW_TRACK_0: [CurveKey; 2] = [...]` の形なので、そのまま写して `curve_value` に渡せる |
-| イベントディスパッチャー・インターフェース | クラスの上のコメントに並ぶ |
+| `uclass!` の親・props・fns・events | BP から機械で写す。props は変数の名前・型・初期値とコンポーネント、fns はイベントと関数の形、events はイベントディスパッチャー |
+| 関数の中身 | 中のノードが全部書けるときは、Rust の本体が書かれる。書けないノードが 1 つでもあれば `todo!()` になり、止まった理由(`not written by machine:`)とグラフの手順がコメントに残る |
+| コンポーネントの木 | `build_components` という関数になる。BP で変えてある設定(メッシュ・当たりの設定・場所など)ごと `add_component_with` で足す |
+| コンストラクションスクリプト | `construction_script` という関数になる |
+| `begin_play` の先頭 | `build_components`、コンポーネントのイベントのバインド、`construction_script` の順に呼ぶ行が入る。BP に BeginPlay が無ければ `begin_play` が足される |
+| Timeline | トラックのキーが `const`、今の時間が props になり、`名前_play(forward, restart)`・`名前_stop()`・`名前_update(time)`・`名前_finished()` の関数ができる |
+| ファイルの頭 | 親・インターフェース・コンポーネント・Timeline の一覧、書けた関数の数(`written by machine: 7 of 7 functions`)、`cargo check` の結果 |
 
-手順の読み方
+書き終えた後、出力はその場で `cargo check` に掛かる。通らなかった関数だけが `todo!()` に戻り、コンパイラの 1 行が理由として残る。頭の行が `cargo check: passed` なら、そのファイルはそのままコンパイルが通る。初回は molt のコンパイルで 1 分ほど、2 回目からは数秒。`molt.BpToRust <パス> -nocheck`(コマンドレットは `-NoCheck`)で省ける
+
+機械が書くノード
+
+| 種類 | Rust での形 |
+|---|---|
+| UE の関数の呼び出し | `ue.rs` の同じ関数。計算のノードのうち足し算・比較・Lerp・Abs などは Rust の演算、割り算は `bp_divide`(0 で割ると 0。BP と同じ) |
+| 変数の読み書き | 自分の変数は `self.name().get()`・`.set()`、親やほかの物の変数は `ue_prop!` |
+| Branch・Sequence・Switch(enum・整数・文字列) | `if`・並べた文・`match` |
+| Cast | `cast_ue::<T>()`。BP で作ったクラスへは `cast_class::<一番近い UE の型>("クラスのパス")` |
+| ForEachLoop・ForLoop・WhileLoop | `for`・`while` |
+| Make・Break・ピンを分けた構造体・Select・Make Array | 構造体の式・項目の読み出し・`if` か `match`・`vec![]` |
+| 配列の Length・Get・Contains・Find・Add・Add Unique・Clear | `Vec` の操作。Add と Clear は、配列が変数のときだけ |
+| この BP の関数・カスタムイベント | `self.name(...)` |
+| ほかの BP の関数 | `bp_fn!` |
+| イベントディスパッチャーの Call・Bind | `self.name(...)`・`obj.bind("名前", self, "rust_fn")` |
+| Add Component | `add_component_at`(場所つき)・`add_component_with` |
+| Spawn Actor from Class(クラスをピンで選んである物) | `spawn_class` |
+| Delay・Latent の関数 | `delay(...).await`・`latent(|info| ...).await`。そこから後ろは `spawn_task(self, async move { ... })` に包まれる |
+| Timeline(float のトラック、Play・Play from Start・Reverse・Reverse from End・Stop) | 上の表の関数 |
+| 畳んだグラフ・マクロ | 中身をその場に展開する |
+
+書かれない物(その関数は `todo!()` になる)
+
+- インターフェースの関数の呼び出し(Molt にインターフェースの口が無い)、デリゲートの Unbind
+- ループする Timeline・自動で始まる Timeline・ベクトルや色やイベントのトラック・Set New Time
+- 状態を持つマクロ(DoOnce・FlipFlop・Gate など)、実行線を前の手順へ戻して作った輪
+- 戻り値のある関数の中の待ち、Expose on Spawn の変数を渡す Spawn Actor、親の関数の呼び出し(中身のある物)
+- `ue.rs` に出ていない関数(理由は `molt/ue_skipped.txt`)
+
+BP と形が変わる所
+
+| BP | 出力された Rust |
+|---|---|
+| コンポーネントの木とコンストラクションスクリプト | `begin_play` の頭で組む・走る。エディタに置いた時点では、まだ組み上がらない |
+| Delay | 待っている間にもう 1 度呼ばれると、BP は後の呼び出しを捨てる。Rust は呼ばれた分だけ待つ |
+| 名前 | 変数と関数の名前が重なると関数の側に `_fn`、変数どうしが重なると後の物に `_2`、Rust の予約語(`box`・`type` など)は後ろに `_` |
+| Rust に型が無い物(BP で作ったクラスなど) | 型がある一番近い親で受け、行の後ろに BP の型が残る |
+| 文字で渡したアセット | `load("パス")` と `add_component_with` の値にあるアセットは、ほかから参照されていなければパッケージに入らない。プロジェクト設定の Additional Asset Directories to Cook に入れる |
+
+`todo!()` になった関数の手順の読み方
 
 ```
 // BP: EventGraph / Open Door
+//   not written by machine: the timeline Door Control: it loops or plays by itself
 //   1. Door Control (Timeline: molt::timeline)(New Time = 0.0) <- Play
 //     Update:
 //       2. Set Relative Location [SceneComponent::K2_SetRelativeLocation](Target = Door, New Location Z = Lerp(A = Closed Position Z, B = ..., Alpha = [1].New Track 0), ...)
-//       3. Get Door2
-//         Is Valid:
-//           4. Set Relative Location [SceneComponent::K2_SetRelativeLocation](Target = Door2, ...)
 ```
 
 - 1 行は「番号. ノードの題 [クラス::関数](入力 = 値)」。値は、つながった先の式・変数名・前の手順の出力(`[1].New Track 0`)・ピンの既定値
-- 入力が 3 つ以上の計算ノード(Lerp・Select・MakeTransform など)は、入力の名前も付く。回転の既定値は `Rot(pitch 0.0, yaw 180.0, roll 0.0)` の形
-- Add Component のノードは、足す型と、ノードに設定してある値が後ろに付く(`{adds a StaticMeshComponent. set on the node: StaticMesh=...}`)
-- 実行線が分かれるノード(Branch・Sequence・ループ・Timeline)は、出口ごとに字下げして続く。もう通った手順へ戻る線は `-> 番号`
-- `[クラス::関数]` は UE の関数の名前。`ue.rs` では snake_case で、先頭の `K2_` は取れている(`set_relative_location`)。この BP 自身の関数は `[self.名前]`
-- `(Timeline: molt::timeline)`・`(Latent: molt::latent)`・`(molt::delay)` の印は、[async とログと計測](#async-とログと計測) のどれで書くかを指す
-- BP は変数と関数に同じ名前を付けられるが、`uclass!` では書けない。重なったときは関数の側に `_fn` が付き、`note:` に元の名前が残る
-- Rust に型が無い物(BP で作ったクラスなど)は `Object` で受け、行の後ろに BP の型が残る。写せなかった変数は、コメントの行になる
-- マクロの中身と、畳んだグラフ(Collapsed Graph)の中身は出ない。題だけが `(macro)` 付きで出る
+- 実行線が分かれるノードは、出口ごとに字下げして続く。もう通った手順へ戻る線は `-> 番号`
+- `[クラス::関数]` は UE の関数の名前。`ue.rs` では snake_case で、先頭の `K2_` は取れている。この BP 自身の関数は `[self.名前]`
+- 手順のコメントでは、マクロと畳んだグラフは題だけが出る
 
-Rust に書くときに形が変わる所
-
-| BP | Rust |
-|---|---|
-| コンストラクションスクリプト | 当たる口は無い。同じ手順を `begin_play` の先頭に書く(エディタに置いた時点では、まだ組み上がらない) |
-| BP が持つコンポーネント | `add_component` で足し、下書きに並んだ設定を関数で入れる(`set_collision_response_to_channel` など) |
-| Timeline | `timeline` と `curve_value`([async とログと計測](#async-とログと計測)) |
-| 別の物の変数(`Door.RelativeLocation`) | UE の関数で読む(`get_relative_transform().translation` など) |
-
-この形で、エンジンのテンプレートの扉の BP(コンストラクションスクリプト・Timeline・重なりのイベント)を下書きだけから Rust に書き、元の BP と並べて動かした。組み上がったメッシュの置き方と、開いた・閉じた場所は同じ。動いている間は、Rust が 2 フレームほど遅れて同じ曲線を通る
+エンジンのテンプレートの扉の BP(コンポーネントの木・コンストラクションスクリプト・Timeline・重なりのイベント・Add Component)は、7 つの関数が全部書かれた。出力を手直しせずにゲームへ入れ、元の BP と並べて動かすと、組み上がったメッシュの置き方、開いた・閉じた場所、扉を 2 枚にしたときの板の場所が同じになった
 
 BP を消さずに進めるときは、Rust のクラスを作って BP の親をそれに替え、関数を 1 つずつ Rust へ移して BP のグラフから消す。BP は、詳細パネルの値とほかのアセットからの参照を持つ殻として残る
 
@@ -1400,7 +1428,7 @@ Shipping で出す画面は、`Config/DefaultEngine.ini` の `[/Script/EngineSet
 | ビルドの結果をファイルで読む(`LastReload.json`) | [スクリプトや AI から動かす](#スクリプトや-ai-から動かす) |
 | クラスと BP の一覧をファイルに書く(`molt.Dump`) | [スクリプトや AI から動かす](#スクリプトや-ai-から動かす) |
 | 今の props の値をファイルに書く(`molt.Props`) | [スクリプトや AI から動かす](#スクリプトや-ai-から動かす) |
-| BP を Rust に書き直す下書きを作る(`molt.BpToRust`) | [Blueprint を Rust に書き直す](#blueprint-を-rust-に書き直す) |
+| BP を Rust にする(`molt.BpToRust`) | [Blueprint を Rust に書き直す](#blueprint-を-rust-に書き直す) |
 | PIE を始める・終える、BP をコンパイルする(`molt.Test.*`) | [スクリプトや AI から動かす](#スクリプトや-ai-から動かす) |
 | 続けて書き換える間、自動ビルドを止める(`.molt-hold`) | [ホットリロード](#ホットリロード) |
 | UE なしでロジックをテストする(`cargo test`・`molt::mock`) | [テストを書く](#テストを書く) |

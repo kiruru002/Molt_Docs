@@ -467,7 +467,7 @@ The flow when "Click me" in UI Playground is pressed. Rust reads and writes the 
 - From UE's side, each Rust fn is a real UE function. BP, timers, and delegates call them without knowing the other side is Rust.
 - Wasm swaps and one step of async happen at the start of a frame. A swap never happens in the middle of a Rust function.
 - Handles are not raw pointers. Calling with the handle of a destroyed object does not crash. It returns false / None / 0. Outside Shipping builds, a Warning then appears in LogMolt ([Calls do nothing](#calls-do-nothing)). If received as `Option<T>`, a destroyed object becomes None.
-- To reinterpret a type, check it first: `obj.cast::<T>()` goes to a `uclass!` type, and `obj.cast_ue::<T>()` goes to a UE class. To pass "nothing", use `Object::NULL`.
+- To reinterpret a type, check it first: `obj.cast::<T>()` goes to a `uclass!` type, and `obj.cast_ue::<T>()` goes to a UE class. For a class made in Blueprint use `obj.cast_class::<T>("class path")` (T is the type to take it as). `or_null::<T, _>(option)` turns an `Option` of a handle into a handle, the "nothing" handle for None (calls on "nothing" do nothing). To pass "nothing", use `Object::NULL`.
 
 Mapping to UE types (the same for props, fn arguments and return values, and wrappers of UE functions)
 
@@ -609,6 +609,8 @@ Entry points for creating and finding
 |---|---|
 | `spawn::<T>(ctx, position)` / `spawn_class::<T>(ctx, "class path", position)` | Places a `uclass!` class / a UE class |
 | `actor.add_component::<T>("name")` | Adds a component. Types that cannot be placed as they are (UE abstract classes such as `PrimitiveComponent`) are not added, and None is returned |
+| `actor.add_component_with::<T>("class path", "name", parent, &[("Property", "value")])` | Adds one with settings. Values use UE's text form (what Copy gives in the Details panel) and go in before the component appears in the world. With `Object::NULL` as the parent it attaches to the root, or becomes the root when there is none. An unknown name or an unreadable value skips only that one, with a log line |
+| `actor.add_component_at::<T>(..., &transform)` | The same, plus the place relative to the parent. The place also goes in before it appears, so a component whose Mobility is Static can be placed |
 | `create_widget::<T>(ctx)` / `create_widget_of::<T>(ctx, "class path")` | Creates a UserWidget |
 | `new_object::<T>(owner)` / `new_object_of::<T>(owner, "class path")` | Creates an instance of a class based on Object. It is destroyed together with its owner. Actor classes are not created and give None (`new_object failed ...`). Place Actors with `spawn` or `spawn_class` |
 | `load::<T>("path")` / `exists("path")` | Loads (None and one Error line if missing) / checks existence only, without loading |
@@ -1190,7 +1192,7 @@ These let you run "edit, wait, read the result" without looking at the editor. F
 |---|---|
 | `LastReload.json` | Written on every build and swap. One round is done when `seq` has advanced and `result` changes from `building` to `reloaded`, `build_failed`, `apply_failed`, or `tool_missing`. `diagnostics` holds cargo errors and warnings (`location` is file:line:column), and `reinstanced` holds the classes that were reinstanced. |
 | `molt.Dump` | Writes `State.json`: the Rust classes (parent, kind of parent, fns, props, events, options) and the Blueprints that inherit them (compile status). |
-| `molt.BpToRust <Blueprint path or folder>` | Writes a draft for rewriting a Blueprint in Rust to `BpToRust/<Blueprint name>.rs` ([Rewriting a Blueprint in Rust](#rewriting-a-blueprint-in-rust)). Without the editor: `-run=MLT_BpToRust -Blueprint=<path>`. |
+| `molt.BpToRust <Blueprint path or folder>` | Writes the Blueprint in Rust to `BpToRust/<Blueprint name>.rs`: functions it can write get their bodies, the others get `todo!()` with the steps as comments ([Rewriting a Blueprint in Rust](#rewriting-a-blueprint-in-rust)). Without the editor: `-run=MLT_BpToRust -Blueprint=<path>`. |
 | `molt.Props [words ...]` | Writes `Props.json`: the live Rust objects (Rust classes and the Blueprints that inherit them) and the current values of their props, per World. The PIE server and clients are listed as separate Worlds (`kind`, `net_mode`, `pie_instance`). With words, only objects whose name, label, class or Rust type contains one of them. Actors also get `location`. Up to 2000 objects at a time (beyond that, `truncated`). |
 | `molt.Test.PIEStart`, `molt.Test.PIEEnd` | Start PIE in a new window, or end it. The log shows `molt.Test: PIE started` / `ended`. |
 | `molt.Test.Compile <BP path>` | Recompiles a Blueprint. The log shows `molt.Test: compiled <path> status=<status>`. |
@@ -1198,50 +1200,76 @@ These let you run "edit, wait, read the result" without looking at the editor. F
 
 ### Rewriting a Blueprint in Rust
 
-In the console, run `molt.BpToRust /Game/Folder/BP_Name` (give a folder to do every Blueprint in it). A draft appears at `Saved/Molt/BpToRust/<Blueprint name>.rs` in the project. That is outside the workspace, so writing it does not start a build.
+In the console, run `molt.BpToRust /Game/Folder/BP_Name` (give a folder to do every Blueprint in it). The Blueprint, written in Rust, appears at `Saved/Molt/BpToRust/<Blueprint name>.rs` in the project. That is outside the workspace, so writing it does not start a build. To use it, copy it into `game/src`, add a `mod` line in `lib.rs`, and list the class in `module!`.
 
-What the draft holds
+What the output holds
 
 | Part | How it is made |
 |---|---|
-| The parent, props and fns of `uclass!` | Copied from the Blueprint by machine. props are the names, types and default values of the variables; fns are the shapes of the events and functions |
-| Function bodies | Not written (`todo!()`). The comment above each function lists the steps of the graph, following the execution wires from the top. Read them and write the Rust |
-| Components | In the comment above the class: name, type, parent, and the settings changed in the Blueprint (mesh, collision settings, location and so on) |
-| Timelines | The length, and the keys of each float track in the form `const NEW_TRACK_0: [CurveKey; 2] = [...]`, ready to copy and pass to `curve_value` |
-| Event dispatchers, interfaces | Listed in the comment above the class |
+| The parent, props, fns and events of `uclass!` | Copied from the Blueprint by machine. props are the names, types and default values of the variables, plus the components; fns are the shapes of the events and functions; events are the event dispatchers |
+| Function bodies | When every node in a function can be written, the Rust body is written. If even one node cannot, the body is `todo!()`, and the reason it stopped (`not written by machine:`) and the steps of the graph stay as comments |
+| The component tree | Becomes a function named `build_components`. Each component is added with `add_component_with`, with the settings changed in the Blueprint (mesh, collision settings, location and so on) |
+| Construction script | Becomes a function named `construction_script` |
+| The top of `begin_play` | Lines that call `build_components`, bind the component events, and call `construction_script`, in that order. If the Blueprint has no BeginPlay, a `begin_play` is added |
+| Timelines | The keys of the tracks become `const`s, the current time becomes props, and the functions `name_play(forward, restart)`, `name_stop()`, `name_update(time)` and `name_finished()` are made |
+| The head of the file | The parent, interfaces, components and timelines, the number of functions written (`written by machine: 7 of 7 functions`), and the result of `cargo check` |
 
-How to read the steps
+After writing, the output is run through `cargo check` on the spot. Only the functions that did not pass go back to `todo!()`, with the compiler's line as the reason. When the head says `cargo check: passed`, the file compiles as it is. The first run takes about a minute to compile molt; later runs take a few seconds. `molt.BpToRust <path> -nocheck` (`-NoCheck` for the commandlet) skips it.
+
+Nodes the machine writes
+
+| Kind | The shape in Rust |
+|---|---|
+| Calls to UE functions | The same function in `ue.rs`. Among math nodes, add, compare, Lerp, Abs and the like become Rust operators; divide becomes `bp_divide` (dividing by 0 gives 0, as in Blueprint) |
+| Reading and writing variables | Own variables are `self.name().get()` and `.set()`; variables of the parent or of another object are `ue_prop!` |
+| Branch, Sequence, Switch (enum, int, string) | `if`, statements in order, `match` |
+| Cast | `cast_ue::<T>()`. To a class made in Blueprint: `cast_class::<nearest UE type>("class path")` |
+| ForEachLoop, ForLoop, WhileLoop | `for`, `while` |
+| Make, Break, split struct pins, Select, Make Array | A struct expression, a field read, `if` or `match`, `vec![]` |
+| Array Length, Get, Contains, Find, Add, Add Unique, Clear | `Vec` operations. Add and Clear only when the array is a variable |
+| Functions and custom events of this Blueprint | `self.name(...)` |
+| Functions of another Blueprint | `bp_fn!` |
+| Call and Bind of an event dispatcher | `self.name(...)`, `obj.bind("Name", self, "rust_fn")` |
+| Add Component | `add_component_at` (with a place), `add_component_with` |
+| Spawn Actor from Class (with the class picked on the pin) | `spawn_class` |
+| Delay, Latent functions | `delay(...).await`, `latent(|info| ...).await`. Everything after it is wrapped in `spawn_task(self, async move { ... })` |
+| Timeline (float tracks; Play, Play from Start, Reverse, Reverse from End, Stop) | The functions in the table above |
+| Collapsed graphs, macros | Expanded in place |
+
+What is not written (the function becomes `todo!()`)
+
+- Calls to interface functions (Molt has no door for interfaces), and Unbind of a delegate.
+- A Timeline that loops or plays by itself, vector, color and event tracks, and Set New Time.
+- Macros that keep state (DoOnce, FlipFlop, Gate and the like), and a loop made by wiring execution back to an earlier step.
+- A wait inside a function that returns a value, Spawn Actor that passes Expose on Spawn variables, and a call to the parent's function when it has a body.
+- Functions that are not in `ue.rs` (the reason is in `molt/ue_skipped.txt`).
+
+Where the shape differs from the Blueprint
+
+| Blueprint | The Rust that is written |
+|---|---|
+| Component tree and construction script | Built and run at the top of `begin_play`. It is not built yet when placed in the editor |
+| Delay | When called again while waiting, a Blueprint drops the later call. The Rust waits once per call |
+| Names | When a variable and a function collide, the function gets `_fn`; when two variables collide, the later one gets `_2`; Rust keywords (`box`, `type` and the like) get a trailing `_` |
+| Something with no Rust type (a class made in Blueprint, for example) | Taken as the nearest parent that has a type; the Blueprint type stays at the end of the line |
+| Assets passed as text | Assets named in `load("path")` and in the values of `add_component_with` are not packaged unless something else references them. Add them to Additional Asset Directories to Cook in Project Settings |
+
+How to read the steps of a function that became `todo!()`
 
 ```
 // BP: EventGraph / Open Door
+//   not written by machine: the timeline Door Control: it loops or plays by itself
 //   1. Door Control (Timeline: molt::timeline)(New Time = 0.0) <- Play
 //     Update:
 //       2. Set Relative Location [SceneComponent::K2_SetRelativeLocation](Target = Door, New Location Z = Lerp(A = Closed Position Z, B = ..., Alpha = [1].New Track 0), ...)
-//       3. Get Door2
-//         Is Valid:
-//           4. Set Relative Location [SceneComponent::K2_SetRelativeLocation](Target = Door2, ...)
 ```
 
 - A line is `number. node title [Class::Function](input = value)`. A value is the expression wired in, a variable name, an output of an earlier step (`[1].New Track 0`), or the default value of the pin.
-- A pure node with three or more inputs (Lerp, Select, MakeTransform and so on) also shows the input names. A rotation default is written as `Rot(pitch 0.0, yaw 180.0, roll 0.0)`.
-- An Add Component node ends with the type it adds and the values set on the node (`{adds a StaticMeshComponent. set on the node: StaticMesh=...}`).
-- A node whose execution splits (Branch, Sequence, loops, Timeline) continues indented under each exit. A wire back to a step already visited is `-> number`.
-- `[Class::Function]` is the UE function name. In `ue.rs` it is snake_case without a leading `K2_` (`set_relative_location`). A function of this same Blueprint is `[self.name]`.
-- The marks `(Timeline: molt::timeline)`, `(Latent: molt::latent)` and `(molt::delay)` point to which one of [async, logging and profiling](#async-logging-and-profiling) to write it with.
-- A Blueprint may give a variable and a function the same name, but `uclass!` may not. When they collide, the function gets `_fn` and a `note:` keeps the original name.
-- Something with no Rust type (a class made in Blueprint, for example) is taken as `Object`, and the Blueprint type stays at the end of the line. A variable that could not be copied becomes a comment line.
-- The inside of macros and collapsed graphs is not written. Only the title appears, with `(macro)`.
+- A node whose execution splits continues indented under each exit. A wire back to a step already visited is `-> number`.
+- `[Class::Function]` is the UE function name. In `ue.rs` it is snake_case without a leading `K2_`. A function of this same Blueprint is `[self.name]`.
+- In the step comments, macros and collapsed graphs appear by title only.
 
-What changes shape when written in Rust
-
-| Blueprint | Rust |
-|---|---|
-| Construction script | There is no counterpart. Write the same steps at the top of `begin_play` (it is not built yet when placed in the editor) |
-| Components the Blueprint has | Add them with `add_component` and apply the settings listed in the draft with functions (`set_collision_response_to_channel` and so on) |
-| Timeline | `timeline` and `curve_value` ([async, logging and profiling](#async-logging-and-profiling)) |
-| A variable of another object (`Door.RelativeLocation`) | Read it with a UE function (`get_relative_transform().translation` and so on) |
-
-In this way the door Blueprint of the engine template (construction script, Timeline, overlap events) was rewritten in Rust from the draft alone and run side by side with the original. The meshes it builds are placed the same, and the open and closed positions are the same. While moving, the Rust one follows the same curve about 2 frames later.
+For the door Blueprint of the engine template (component tree, construction script, Timeline, overlap events, Add Component), all 7 functions were written. The output was put into a game without any hand edits and run side by side with the original: the meshes it builds are placed the same, the open and closed positions are the same, and so are the panel positions when the door is set to two panels.
 
 To move step by step without deleting the Blueprint, make the Rust class, change the Blueprint's parent to it, then move the functions to Rust one at a time and delete them from the Blueprint graph. The Blueprint stays as a shell that holds the Details panel values and the references from other assets.
 
@@ -1398,7 +1426,7 @@ The explanations are in each section. This is only the way to them
 | Read the build result from a file (`LastReload.json`) | [Driving it from scripts or AI](#driving-it-from-scripts-or-ai) |
 | Write the list of classes and BPs to a file (`molt.Dump`) | [Driving it from scripts or AI](#driving-it-from-scripts-or-ai) |
 | Write the current props values to a file (`molt.Props`) | [Driving it from scripts or AI](#driving-it-from-scripts-or-ai) |
-| Make a draft for rewriting a Blueprint in Rust (`molt.BpToRust`) | [Rewriting a Blueprint in Rust](#rewriting-a-blueprint-in-rust) |
+| Turn a Blueprint into Rust (`molt.BpToRust`) | [Rewriting a Blueprint in Rust](#rewriting-a-blueprint-in-rust) |
 | Start and end PIE, compile a BP (`molt.Test.*`) | [Driving it from scripts or AI](#driving-it-from-scripts-or-ai) |
 | Pause the automatic build during a series of edits (`.molt-hold`) | [Hot reload](#hot-reload) |
 | Test logic without UE (`cargo test`, `molt::mock`) | [Writing tests](#writing-tests) |
