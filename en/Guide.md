@@ -965,6 +965,7 @@ spawn_task(*self, async move {
 - The clock is the same as `delay` (it stops while paused and follows Global Time Dilation). `timeline_real` runs in real time.
 - To use a curve, pass `t` through it. Either write the keys and get the value with `curve_value(&keys, time)`, or load a curve asset and use `get_float_value` of `CurveFloat`. `curve_value` uses the same formula as UE curves; a key goes to the next one by `CurveInterp::Linear`, `Constant` or `Cubic` (with tangents). Weighted tangents are not handled.
 - Play and Reverse of a Blueprint Timeline (turning back half way) are written by keeping the current ratio in props. Advance a number each time a new move starts, and do nothing inside an older `timeline` when the number differs.
+- `play_timeline(forward, length, looping, || position, |old, new, events, update| ...)` moves a position (seconds) the way a Blueprint Timeline does. It moves the position every frame and calls the last function each time it moves: `events` is true where events fire, `update` is true where Update fires, and returning false stops it. It ends with true when a Timeline that does not loop reaches its end. A looping one goes to the end on the frame it passes it, jumps to the other end, and moves on by what was left over. `timeline_crossed(old, new, forward, length, key time)` tells whether that move passed an event key (the boundaries are the same as in UE). `molt.BpToRust` uses them to write Timeline nodes.
 
 ```rust
 const TRACK: [CurveKey; 2] = [CurveKey::new(0.0, 0.0, CurveInterp::Cubic, 0.0, 7.3), CurveKey::new(0.3, 1.0, CurveInterp::Linear, 0.0, 0.0)];
@@ -1250,7 +1251,7 @@ What the output holds
 | The component tree | Becomes a function named `build_components`. Each component is added with `add_component_with`, with the settings changed in the Blueprint (mesh, collision settings, location and so on) |
 | Construction script | Becomes a function named `construction_script` |
 | The top of `begin_play` | Lines that call `build_components`, bind the component events, and call `construction_script`, in that order. If the Blueprint has no BeginPlay, a `begin_play` is added |
-| Timelines | The keys of the tracks become `const`s, the current time becomes props, and the functions `name_play(forward, restart)`, `name_stop()`, `name_update(time)` and `name_finished()` are made |
+| Timelines | The keys of the tracks become `const`s, the current time becomes props, and the functions `name_play(forward, restart)`, `name_stop()`, `name_set_new_time(time)`, `name_update(time)` and `name_finished()` are made. With event tracks there is also `name_events(old, new, forward)` and a function for each track. It moves with `play_timeline` |
 | Replicated variables and RPCs | Replicated and RepNotify variables become `=> replicated(condition, notify = function)` on the props; events set to Run on Server and the like become `server`, `client` or `multicast` fns (`unreliable` unless Reliable is on). An Actor or component with Replicates on gets `replicated` on the class line |
 | Macros that keep state | DoOnce, FlipFlop and Gate each add one bool prop per macro (`do_once_1`, `flip_flop_1`, `gate_1`). MultiGate adds two (`multi_gate_1_data`, `multi_gate_1_started`) |
 | Initial value of a struct variable | Only the members that differ from 0, false and the empty string are written (`IntPoint { x: 3, ..Default::default() }`). When a member that cannot be written as an expression (enum, object, array and so on) differs from its default, the Blueprint's value stays in the comment at the end of the line |
@@ -1293,13 +1294,13 @@ Nodes the machine writes
 | Set Timer by Event (the event is one of this Blueprint with no inputs) | `self.set_timer("function", seconds, looping)`. When the handle is used it becomes `self.set_timer_handle(...)`, and nodes that take the handle (Clear and Invalidate Timer by Handle, Is Timer Active by Handle and so on) become the `KismetSystemLibrary` functions |
 | A function with a by-reference input (when the input pin reads a variable) | A line follows that writes the returned value back to that variable (a Blueprint changes the variable itself) |
 | Delay, Latent functions | `delay(...).await`, `latent(|info| ...).await`. Everything after it is wrapped in `spawn_task(self, async move { ... })` |
-| Timeline (float tracks; Play, Play from Start, Reverse, Reverse from End, Stop) | The functions in the table above |
+| Timeline (float, vector, color and event tracks; Play, Play from Start, Reverse, Reverse from End, Stop, Set New Time; looping; auto play; length set to the last keyframe) | The functions in the table above. One that plays by itself is started at the top of `begin_play` |
 | Collapsed graphs, other macros | Expanded in place |
 
 What is not written (the function becomes `todo!()`)
 
 - Call of a delegate declared in C++.
-- A Timeline that loops or plays by itself, vector, color and event tracks, and Set New Time.
+- The Direction output of a Timeline, track values read outside Update (after Finished or after an event track), curves with weighted tangents, and the functions of the Timeline component (Set Play Rate and the like).
 - MultiGate inside a function graph (a Blueprint forgets which outputs ran when the function returns), and a loop made by wiring execution back to an earlier step.
 - A wait inside a function that returns a value, and a call to the parent's function in a Blueprint whose parent is a Rust class.
 - Set Members in Struct given an item of an array (a Blueprint changes the item in place), and Get Class Defaults that reads the defaults of the Blueprint being converted (after the move to Rust, write the initial value of the prop).
@@ -1331,8 +1332,8 @@ How to read the steps of a function that became `todo!()`
 
 ```
 // BP: EventGraph / Open Door
-//   not written by machine: the timeline Door Control: it loops or plays by itself
-//   1. Door Control (Timeline: molt::timeline)(New Time = 0.0) <- Play
+//   not written by machine: the timeline Door Control: a curve has weighted tangents (molt::curve_value does not follow them)
+//   1. Door Control (Timeline: molt::play_timeline)(New Time = 0.0) <- Play
 //     Update:
 //       2. Set Relative Location [SceneComponent::K2_SetRelativeLocation](Target = Door, New Location Z = Lerp(A = Closed Position Z, B = ..., Alpha = [1].New Track 0), ...)
 ```
@@ -1344,7 +1345,7 @@ How to read the steps of a function that became `todo!()`
 
 For the door Blueprint of the engine template (component tree, construction script, Timeline, overlap events, Add Component), all 7 functions were written. The output was put into a game without any hand edits and run side by side with the original: the meshes it builds are placed the same, the open and closed positions are the same, and so are the panel positions when the door is set to two panels.
 
-A Blueprint that gathers replicated variables, RPCs, DoOnce, FlipFlop, Gate, Format Text, map, set, array, a loop with Break, Set Timer by Event, Construct Object, Spawn and Construct from a class variable, Expose on Spawn, Bind, Call, Unbind and Unbind All on an event dispatcher of another Blueprint, calls to interface functions, timer handles (set, ask, clear by handle), and MultiGate (with Reset), Set Members in Struct, Get Class Defaults and Get Data Table Row (with a row struct made in the editor) and an async node (Async Save Game to Slot) had all 33 of its functions written. Calling the same events in the same order on the original and on the output left every variable with the same value. A child Blueprint that overrides a function of its parent Blueprint and calls the parent with a Parent node also returned the same values after it was written. This was run on one machine; behaviour across the network has not been looked at.
+A Blueprint that gathers replicated variables, RPCs, DoOnce, FlipFlop, Gate, Format Text, map, set, array, a loop with Break, Set Timer by Event, Construct Object, Spawn and Construct from a class variable, Expose on Spawn, Bind, Call, Unbind and Unbind All on an event dispatcher of another Blueprint, calls to interface functions, timer handles (set, ask, clear by handle), and MultiGate (with Reset), Set Members in Struct, Get Class Defaults and Get Data Table Row (with a row struct made in the editor), an async node (Async Save Game to Slot) and Timelines (one that loops and plays by itself; vector, color and event tracks; Set New Time) had all 35 of its functions written. Calling the same events in the same order on the original and on the output left every variable with the same value. A child Blueprint that overrides a function of its parent Blueprint and calls the parent with a Parent node also returned the same values after it was written. This was run on one machine; behaviour across the network has not been looked at.
 
 To move step by step without deleting the Blueprint, make the Rust class, change the Blueprint's parent to it, then move the functions to Rust one at a time and delete them from the Blueprint graph. The Blueprint stays as a shell that holds the Details panel values and the references from other assets.
 
