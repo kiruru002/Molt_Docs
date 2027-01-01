@@ -609,12 +609,13 @@ ue_prop!(player, "/Script/Engine.PlayerController", "bShowMouseCursor", bool).se
 
 | 入口 | すること |
 |---|---|
-| `spawn::<T>(ctx, 位置)` / `spawn_class::<T>(ctx, "クラスのパス", 位置)` | `uclass!` のクラス / UE のクラスを置く |
+| `spawn::<T>(ctx, 位置)` / `spawn_class::<T>(ctx, クラス, 位置)` | `uclass!` のクラス / UE のクラスを置く。クラスは、パスの文字(`"/Game/BP_Enemy"`)か、クラスを入れた変数(`Option<Object>` の props・`class_of` の結果)。変数が空なら None |
+| `spawn_with::<T>(ctx, 位置, \|it\| { ... })` / `spawn_class_with::<T>(ctx, クラス, 位置, \|it\| { ... })` | 置く前に値を入れる(BP の Expose on Spawn)。`{ ... }` は、物ができた後・コンストラクションスクリプトと BeginPlay の前に 1 回呼ばれる。置けなかったときは呼ばれず None。`spawn` の後に入れた値は `begin_play` に間に合わない |
 | `actor.add_component::<T>("名前")` | コンポーネントを足す。そのままでは置けない型(`PrimitiveComponent` など UE の抽象クラス)は足さずに None |
 | `actor.add_component_with::<T>("クラスのパス", "名前", 親, &[("プロパティ", "値")])` | 設定つきで足す。値は UE の書き方(詳細パネルでコピーした形)で、世界に現れる前に入る。親が `Object::NULL` ならルートに付き、ルートが無ければこれがルートになる。無い名前・読めない値はその 1 つだけ飛ばしてログに出す |
 | `actor.add_component_at::<T>(..., &transform)` | 同じ物に、親から見た場所を足した形。場所も現れる前に入るので、Mobility が Static のコンポーネントも置ける |
-| `create_widget::<T>(ctx)` / `create_widget_of::<T>(ctx, "クラスのパス")` | UserWidget を作る |
-| `new_object::<T>(持ち主)` / `new_object_of::<T>(持ち主, "クラスのパス")` | Object を親にしたクラスの実物を作る。持ち主が消えると一緒に消える。Actor のクラスは作らずに None(`new_object failed ...`)。Actor は `spawn`・`spawn_class` で置く |
+| `create_widget::<T>(ctx)` / `create_widget_of::<T>(ctx, クラス)` | UserWidget を作る。クラスの渡し方は `spawn_class` と同じ |
+| `new_object::<T>(持ち主)` / `new_object_of::<T>(持ち主, クラス)` | Object を親にしたクラスの実物を作る。クラスの渡し方は `spawn_class` と同じ。持ち主が消えると一緒に消える。Actor のクラスは作らずに None(`new_object failed ...`)。Actor は `spawn`・`spawn_class` で置く |
 | `load::<T>("パス")` / `exists("パス")` | 読む(無ければ None と Error 1 行)/ 読み込まずに有無だけを見る |
 | `class_of::<T>()` | `uclass!` のクラスそのもの。TSubclassOf を受け取る関数に渡す |
 
@@ -662,15 +663,18 @@ let speed = my_speed(*self).unwrap_or(0.0);
 self.set_timer("spawn_chaser", 2.5, true);                    // 関数名、秒、繰り返すか
 self.clear_timer("spawn_chaser");
 shape.bind("OnComponentBeginOverlap", *self, "on_touch");     // デリゲートの名前、受ける物、関数名
+shape.unbind("OnComponentBeginOverlap", *self, "on_touch");   // bind と同じ組で外す
+shape.unbind_all("OnComponentBeginOverlap");                  // そのデリゲートの相手を全部外す(BP でバインドした相手も)
 ```
 
 - どちらも関数の名前でバインドするので、wasm を差し替えても残る。戻り値は、バインドできたかどうか
 - タイマーが呼ぶのは、自分の fns にある、引数も戻り値も無い関数。あると掛けずに false が返り、LogMolt に `set_timer failed ...` が出る。同じ関数に掛け直すと、前の分は消える
+- UE のタイマーのハンドルが要るときは `let handle = self.set_timer_handle("spawn_chaser", 2.5, true);`(BP の Set Timer by Event の戻り値)。本物のハンドルなので、`KismetSystemLibrary` のハンドルを取る関数にそのまま渡せる: `is_timer_active_handle(self, &handle)`・`pause_timer_handle`・`un_pause_timer_handle`・`get_timer_remaining_time_handle`・`clear_and_invalidate_timer_handle(self, &handle)`(止めて、無効になったハンドルを返す)。掛かっている物のハンドルは `self.timer_handle("spawn_chaser")` でも取れ、掛かっていなければ無効(`handle` が 0)
 - 秒数は 0 より大きい数。0 以下と NaN は掛けずに false が返り、LogMolt に `set_timer failed: ... The seconds must be above 0` が出る(UE は 0 以下を「タイマーを消す」と読むため)。止めるのは `clear_timer`
 - デリゲートが呼ぶのは、fns にあり、引数がデリゲートと同じ並びの関数。型は [UE の型との対応](#イベントとデータの流れ) の表で書く(enum は `ue.rs` の enum か `i32`、uint8 は `i32`、FName・FText は `String`)。合わなければバインドせず、LogMolt に `bind failed: デリゲート -> 関数: 理由` が出る
 - 同じ組を 2 回バインドしても、呼ばれるのは 1 回
 - RPC の fns(`server` など)にバインドできるのは、引数のメモリの形まで同じデリゲートだけ。enum class・`i32` で受ける uint8 と enum・FName・FText の引数があるときは、ふつうの fns で受けて、そこから RPC を呼ぶ
-- バインド済みデリゲートを外す口は無い(相手か受ける物が消えると外れる)。止めたい間は、受ける関数の頭で props の印を見て戻る。ボタンなら `set_is_enabled(false)` で押せなくできる
+- 外すのは `unbind`(BP の Unbind Event)と `unbind_all`(Unbind All Events)。バインドしていない組を外しても何も起きず true。相手か受ける物が消えている・デリゲートの名前が無いときは false で、LogMolt に `unbind failed ...` が出る。外した組は、wasm を差し替えても戻らない
 
 ### イベントディスパッチャー
 
@@ -697,9 +701,41 @@ impl Enemy {
 - `events` の 1 行が、BP の Event Dispatchers と同じ物(Died)になる。BP の右クリックのメニューで、そのクラスのピンから引くと Bind Event to Died・Assign Died・Call Died・Unbind が出る。レベルに置いた物は、レベルブループリントの Add Event for <置いた物の名前> にも出る
 - Rust から知らせるのは、イベントと同じ名前の関数。バインド済みの相手が無くても true、self が消えていれば false
 - Rust で受けるのは `bind`(`other.bind("Died", *self, "on_enemy_died")`)。決まりは上のタイマーとデリゲートと同じ
+- BP で作ったクラスのイベントディスパッチャーを Rust から知らせるのは `call_event!(相手, "クラスのパス", "名前", (引数, ...))`(BP の Call)。`molt::call_event!(door, "/Game/BP_Door.BP_Door_C", "OnOpened", (3, true))`。引数はディスパッチャーの入力と同じ並びで書く。届くのは BP と `uclass!` の events で、C++ で宣言したデリゲート(OnActorBeginOverlap など)は引けず false
 - 引数の型は fns と同じ。戻り値は無い
 - 差し替えで形が変わっても、BP と Rust でバインドした物は残る。events から消したイベントの分は外れる
 - 書く場所は `fns` の後、`commands` の前
+
+### インターフェース
+
+```rust
+uclass! {
+    pub Lever : Actor;
+    implements { "/Game/BPI_Usable"; }
+    props { uses: i32 = 0; }
+    fns {
+        interact(by: Option<Actor>);
+        can_use(by: Option<Actor>) -> bool;
+    }
+}
+
+// 呼ぶ側。相手が何のクラスでも、実装していれば届く
+if target.implements("/Game/BPI_Usable") {
+    let ok = bp_fn!(target, "/Game/BPI_Usable", "CanUse", (Some(me)) -> bool).unwrap_or(false);
+    bp_fn!(target, "/Game/BPI_Usable", "Interact", (Some(me)));
+}
+```
+
+- クラスの行の次に `implements { "パス"; }` を書くと、そのインターフェースを実装したクラスになる。パスは BP のインターフェース(`/Game/BPI_Usable`)か、C++ の物(`/Script/モジュール.名前`)で、いくつでも並べられる。BP の Does Implement Interface が true になり、Message のノードとインターフェース型のピンからの呼び出しが届く
+- インターフェースの関数と同じ名前の fns が、その実装になる(Interact は `interact`、CanUse は `can_use`)。引数は入力と同じ並び・同じ型で書き、出力は戻り値に書く
+- 書かなかった関数は、呼ばれても何もせず、出力は 0 の値になる(BP で実装しなかったときと同じ)
+- 出力が 2 つ以上の関数と、参照渡しの入力がある関数は、fns では実装にならない。引数の型や数が違う fns も同じ。LogMolt に `cannot implement ...` か `different parameters` が出て、その関数は書かなかった扱いになる
+- fns の名前は UE の綴りに直して比べる(`can_use` → CanUse)。空白や記号が入った名前の関数は実装できない
+- Rust から呼ぶのは、`bp_fn!` にインターフェースのパスを書く形。相手が実装していなければ何もせず、`None` か `false`。出力が 2 つ以上なら組で受ける(`-> (i32, bool)`)
+- 実装しているかは `obj.implements("パス")`(BP の Does Implement Interface)
+- パスが引けない・インターフェースでないときは、LogMolt に `implements ... cannot be used` が出て、そのインターフェースだけ付かない。文字で書いたパスなので、ほかから参照されていない BP のインターフェースはパッケージに入らない(Additional Asset Directories to Cook に入れる)
+- C++ の側が `Cast<IFoo>(obj)` で仮想関数を直に呼ぶ作りだと届かない(BP が実装したときと同じ)。`IFoo::Execute_関数(obj)` で呼ぶ作りなら届く
+- `implements` を足す・外すのは、クラスの形が変わる差し替えになる
 
 ### Subsystem とコマンド
 
@@ -1237,22 +1273,26 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | マップの Add・Remove・Find・Contains・Keys・Values・Length・Clear | `HashMap` の操作。中身を変える物は、マップが変数のときだけ |
 | この BP の関数・カスタムイベント | `self.name(...)`。RPC のイベントは `rpc!(self.name(...))` |
 | ほかの BP の関数 | `bp_fn!` |
-| イベントディスパッチャーの Call・Bind | `self.name(...)`・`obj.bind("名前", self, "rust_fn")` |
+| イベントディスパッチャーの Call・Bind・Unbind・Unbind All | `self.name(...)`・`obj.bind("名前", self, "rust_fn")`・`obj.unbind(...)`・`obj.unbind_all("名前")` |
+| ほかの BP のイベントディスパッチャーの Call | `call_event!(obj, "クラスのパス", "名前", (引数))` |
+| インターフェースの関数の呼び出し(Message のノード)・Does Implement Interface | `bp_fn!(obj, "インターフェースのパス", "名前", (引数))`・`obj.implements("パス")` |
+| この BP が実装するインターフェース | クラスの行の次の `implements { ... }` と、インターフェースの関数と同じ名前の fns |
 | Add Component | `add_component_at`(場所つき)・`add_component_with` |
-| Spawn Actor from Class(クラスをピンで選んである物) | `spawn_class` |
-| Create Widget・Construct Object from Class(クラスをピンで選んである物) | `create_widget_of`・`new_object_of` |
-| Set Timer by Event(相手がこの BP の入力なしのイベントで、ハンドルを使っていない物) | `self.set_timer("関数", 秒, 繰り返すか)` |
+| Spawn Actor from Class | `spawn_class`。クラスのピンに変数がつながっていれば、その値を渡す。Expose on Spawn の変数を渡す物は `spawn_class_with` |
+| Create Widget・Construct Object from Class | `create_widget_of`・`new_object_of`。Expose on Spawn の変数は、作った次の行で入れる |
+| Set Timer by Event(相手がこの BP の入力なしのイベント) | `self.set_timer("関数", 秒, 繰り返すか)`。ハンドルを使っていれば `self.set_timer_handle(...)` で、ハンドルを取るノード(Clear and Invalidate Timer by Handle・Is Timer Active by Handle など)は `KismetSystemLibrary` の関数になる |
+| 参照渡しの入力がある関数(入力のピンが変数を読んでいる物) | 返ってきた値を、その変数へ書き戻す行が続く(BP は変数そのものを書き換える) |
 | Delay・Latent の関数 | `delay(...).await`・`latent(|info| ...).await`。そこから後ろは `spawn_task(self, async move { ... })` に包まれる |
 | Timeline(float のトラック、Play・Play from Start・Reverse・Reverse from End・Stop) | 上の表の関数 |
 | 畳んだグラフ・ほかのマクロ | 中身をその場に展開する |
 
 書かれない物(その関数は `todo!()` になる)
 
-- インターフェースの関数の呼び出し(Molt にインターフェースの口が無い)、デリゲートの Unbind
+- C++ で宣言したデリゲートの Call
 - ループする Timeline・自動で始まる Timeline・ベクトルや色やイベントのトラック・Set New Time
 - MultiGate、実行線を前の手順へ戻して作った輪
-- 戻り値のある関数の中の待ち、Expose on Spawn の変数を渡す Spawn Actor・Create Widget、親の関数の呼び出し(中身のある物)
-- タイマーのハンドルを使う Set Timer by Event(Molt のタイマーは関数の名前で掛けて止める)、書式をつないで渡す Format Text、Size to Fit を入れた Set Array Elem
+- 戻り値のある関数の中の待ち、親の関数の呼び出し(中身のある物)
+- 書式をつないで渡す Format Text、Size to Fit を入れた Set Array Elem
 - 入力のノード(キー・入力アクション)。入口として書かれず、ファイルの頭に `// input:` で並ぶ。tick の中で `key_pressed` を聞くか、入力は UE の側に残してそこから fns を呼ぶ
 - `ue.rs` に出ていない関数(理由は `molt/ue_skipped.txt`)
 
@@ -1264,6 +1304,9 @@ BP と形が変わる所
 | Delay | 待っている間にもう 1 度呼ばれると、BP は後の呼び出しを捨てる。Rust は呼ばれた分だけ待つ |
 | RepNotify の変数に書く | 書いた行の次に、OnRep の関数を呼ぶ行が入る。BP の Set w/ Notify は書いたその場でも OnRep を呼ぶが、Molt の `notify` は値が届いた側でだけ呼ばれるため |
 | Format Text | 数は Rust の書き方で出る。BP は 1000 を「1,000」と区切る |
+| Set Timer by Event | 同じイベントに 2 回掛けると、BP はハンドルを入れる先が別なら 2 つとも動く。Rust は後の 1 つだけが残る(タイマーは関数ごとに 1 つ) |
+| 出力が 2 つ以上のインターフェースの関数 | fns の名前の後ろに `_impl` が付き、インターフェース越しの呼び出しは届かない(Rust の fns の戻り値は 1 つ) |
+| クラスやアセットを指す変数の初期値 | props の行には書けないので、`begin_play` の頭で入れる行になる。入れるのは、その時点で空のときだけ。置いた実物でわざと空にした値は、初期値に戻る |
 | Create Widget | Owning Player のピンは使わず、自分を渡す |
 | 集合(Set) | `Vec` で持つ。並びは足した順 |
 | 名前 | 変数と関数の名前が重なると関数の側に `_fn`、変数どうしが重なると後の物に `_2`、Rust の予約語(`box`・`type` など)は後ろに `_` |
@@ -1287,7 +1330,7 @@ BP と形が変わる所
 
 エンジンのテンプレートの扉の BP(コンポーネントの木・コンストラクションスクリプト・Timeline・重なりのイベント・Add Component)は、7 つの関数が全部書かれた。出力を手直しせずにゲームへ入れ、元の BP と並べて動かすと、組み上がったメッシュの置き方、開いた・閉じた場所、扉を 2 枚にしたときの板の場所が同じになった
 
-送る変数・RPC・DoOnce・FlipFlop・Gate・Format Text・マップ・集合・配列・中断つきの輪・Set Timer by Event・Construct Object を 1 つに集めた BP は、20 個の関数が全部書かれた。元の BP と同じ順にイベントを呼ぶと、終わりの変数の値が全部同じになった。1 台で動かした結果で、ネット越しの動きは見ていない
+送る変数・RPC・DoOnce・FlipFlop・Gate・Format Text・マップ・集合・配列・中断つきの輪・Set Timer by Event・Construct Object・クラスを入れた変数からの Spawn と Construct・Expose on Spawn・ほかの BP のイベントディスパッチャーの Bind と Call と Unbind と Unbind All・インターフェースの関数の呼び出し・タイマーのハンドル(掛ける・聞く・ハンドルで止める)を 1 つに集めた BP は、27 個の関数が全部書かれた。元の BP と同じ順にイベントを呼ぶと、終わりの変数の値が全部同じになった。1 台で動かした結果で、ネット越しの動きは見ていない
 
 BP を消さずに進めるときは、Rust のクラスを作って BP の親をそれに替え、関数を 1 つずつ Rust へ移して BP のグラフから消す。BP は、詳細パネルの値とほかのアセットからの参照を持つ殻として残る
 
@@ -1317,7 +1360,6 @@ BP を消さずに進めるときは、Rust のクラスを作って BP の親�
 - Rust で FastArray(FFastArraySerializer)を作ること。C++ の USTRUCT で作り、props の型にする。Rust の Vec の props を送ると、1 つ変えても配列ごと比べる
 - 専用サーバー(Dedicated Server)のビルド
 - マップのキーに小数・構造体。fns の `options_enum!` の型の引数と、参照で返す引数
-- バインド済みデリゲートを外す口
 - Rust で構造体・UENUM を UE に作ること。props と fns で使えるのは `ue.rs` にある UE の構造体と enum。一覧から選ぶ値は [一覧から選ぶ props](#一覧から選ぶ-props) の `options_enum!` で書く(UE には文字列で見える)。UENUM や構造体が要るときは C++ かエディタで作る
 - UserWidget のキー・マウスの移動・ホバーのイベント
 - WBP を親にした Rust のクラス
@@ -1481,6 +1523,7 @@ Shipping で出す画面は、`Config/DefaultEngine.ini` の `[/Script/EngineSet
 | コンソールコマンドと Subsystem を書く | [Subsystem とコマンド](#subsystem-とコマンド) |
 | BP から呼べる関数を書く | [関数ライブラリ](#関数ライブラリ) |
 | BP・C++ のクラスを親にする | [継承](#継承) |
+| インターフェースを実装する・呼ぶ | [インターフェース](#インターフェース) |
 | マルチプレイヤーで値と呼び出しを送る | [レプリケーションと RPC](#レプリケーションと-rpc) |
 
 ### 配る

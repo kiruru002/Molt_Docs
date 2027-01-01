@@ -607,12 +607,13 @@ Entry points for creating and finding
 
 | Entry point | What it does |
 |---|---|
-| `spawn::<T>(ctx, position)` / `spawn_class::<T>(ctx, "class path", position)` | Places a `uclass!` class / a UE class |
+| `spawn::<T>(ctx, position)` / `spawn_class::<T>(ctx, class, position)` | Places a `uclass!` class / a UE class. The class is a path string (`"/Game/BP_Enemy"`) or a variable that holds a class (an `Option<Object>` prop, the result of `class_of`). An empty variable gives None |
+| `spawn_with::<T>(ctx, position, \|it\| { ... })` / `spawn_class_with::<T>(ctx, class, position, \|it\| { ... })` | Sets values before the actor is placed (Expose on Spawn in a Blueprint). `{ ... }` runs once after the actor exists and before its construction script and BeginPlay. When it cannot be placed, the closure is not called and the result is None. A value set after `spawn` is too late for `begin_play` |
 | `actor.add_component::<T>("name")` | Adds a component. Types that cannot be placed as they are (UE abstract classes such as `PrimitiveComponent`) are not added, and None is returned |
 | `actor.add_component_with::<T>("class path", "name", parent, &[("Property", "value")])` | Adds one with settings. Values use UE's text form (what Copy gives in the Details panel) and go in before the component appears in the world. With `Object::NULL` as the parent it attaches to the root, or becomes the root when there is none. An unknown name or an unreadable value skips only that one, with a log line |
 | `actor.add_component_at::<T>(..., &transform)` | The same, plus the place relative to the parent. The place also goes in before it appears, so a component whose Mobility is Static can be placed |
-| `create_widget::<T>(ctx)` / `create_widget_of::<T>(ctx, "class path")` | Creates a UserWidget |
-| `new_object::<T>(owner)` / `new_object_of::<T>(owner, "class path")` | Creates an instance of a class based on Object. It is destroyed together with its owner. Actor classes are not created and give None (`new_object failed ...`). Place Actors with `spawn` or `spawn_class` |
+| `create_widget::<T>(ctx)` / `create_widget_of::<T>(ctx, class)` | Creates a UserWidget. The class is passed the same way as for `spawn_class` |
+| `new_object::<T>(owner)` / `new_object_of::<T>(owner, class)` | Creates an instance of a class based on Object. The class is passed the same way as for `spawn_class`. It is destroyed together with its owner. Actor classes are not created and give None (`new_object failed ...`). Place Actors with `spawn` or `spawn_class` |
 | `load::<T>("path")` / `exists("path")` | Loads (None and one Error line if missing) / checks existence only, without loading |
 | `class_of::<T>()` | The `uclass!` class itself. Pass it to functions that take TSubclassOf |
 
@@ -664,11 +665,12 @@ shape.bind("OnComponentBeginOverlap", *self, "on_touch");     // delegate name, 
 
 - Both bind by function name, so they remain when the wasm is swapped. The return value is whether the binding succeeded.
 - A timer calls a function in its own fns that takes no arguments and returns nothing. If there is none, the timer is not set, false is returned, and LogMolt shows `set_timer failed ...`. Setting a timer on the same function again replaces the previous one.
+- When the UE timer handle is needed, use `let handle = self.set_timer_handle("spawn_chaser", 2.5, true);` (the return value of Set Timer by Event in a Blueprint). It is the real handle, so it goes straight into the `KismetSystemLibrary` functions that take one: `is_timer_active_handle(self, &handle)`, `pause_timer_handle`, `un_pause_timer_handle`, `get_timer_remaining_time_handle`, and `clear_and_invalidate_timer_handle(self, &handle)` (stops it and returns the invalidated handle). `self.timer_handle("spawn_chaser")` also gives the handle of a timer that is set, and an invalid one (`handle` is 0) when none is.
 - The seconds must be above 0. With 0, a negative number or NaN the timer is not set, false is returned, and LogMolt shows `set_timer failed: ... The seconds must be above 0` (UE reads 0 or less as "clear the timer"). Stop a timer with `clear_timer`.
 - A delegate calls a function in fns whose arguments match the delegate's in order. Write the types from the table in [Mapping to UE types](#event-and-data-flow) (an enum is the enum in `ue.rs` or `i32`, uint8 is `i32`, FName and FText are `String`). If they do not match, it is not bound, and LogMolt shows `bind failed: delegate -> function: reason`.
 - Binding the same pair twice still calls the function only once.
 - An RPC fn (`server` and so on) can only be bound to a delegate whose arguments also have the same memory layout. When there is an enum class, a uint8 or enum received as `i32`, an FName or an FText, receive it in an ordinary fn and call the RPC from there.
-- There is no way to unbind a bound delegate. It unbinds when the other side or the receiver is destroyed. To pause in the meantime, check a flag in props at the top of the receiving function and return. For a button, `set_is_enabled(false)` makes it impossible to press.
+- To unbind, use `unbind` (Unbind Event in a Blueprint) with the same three values as `bind`, or `unbind_all("Delegate")` (Unbind All Events), which also removes what a Blueprint bound. Unbinding a pair that is not bound does nothing and returns true. It returns false, with `unbind failed ...` in LogMolt, when the source or the receiver is gone or the delegate name does not exist. A pair that was unbound does not come back when the wasm is swapped.
 
 ### Event dispatchers
 
@@ -695,9 +697,41 @@ impl Enemy {
 - Each line in `events` becomes the same thing as a BP Event Dispatcher (Died). In the BP right-click menu, dragging from a pin of that class offers Bind Event to Died, Assign Died, Call Died, and Unbind. For an actor placed in a level, it also appears under Add Event for <placed actor name> in the Level Blueprint.
 - To fire it from Rust, call the function with the same name as the event. It returns true even when nothing is bound, and false if self is gone.
 - To receive it in Rust, use `bind` (`other.bind("Died", *self, "on_enemy_died")`). The rules are the same as Timers and delegates above.
+- To fire an event dispatcher of a Blueprint class from Rust, use `call_event!(object, "class path", "Name", (arguments, ...))` (Call in a Blueprint): `molt::call_event!(door, "/Game/BP_Door.BP_Door_C", "OnOpened", (3, true))`. Write the arguments in the order of the dispatcher's inputs. It reaches dispatchers of Blueprints and `events` of `uclass!`. A delegate declared in C++ (OnActorBeginOverlap and the like) cannot be found this way and gives false.
 - Argument types are the same as fns. There is no return value.
 - When a swap changes the shape, bindings made in BP and in Rust remain. Bindings for an event removed from events are dropped.
 - Write it after `fns` and before `commands`.
+
+### Interfaces
+
+```rust
+uclass! {
+    pub Lever : Actor;
+    implements { "/Game/BPI_Usable"; }
+    props { uses: i32 = 0; }
+    fns {
+        interact(by: Option<Actor>);
+        can_use(by: Option<Actor>) -> bool;
+    }
+}
+
+// The calling side. Whatever class the target is, the call arrives if it implements the interface
+if target.implements("/Game/BPI_Usable") {
+    let ok = bp_fn!(target, "/Game/BPI_Usable", "CanUse", (Some(me)) -> bool).unwrap_or(false);
+    bp_fn!(target, "/Game/BPI_Usable", "Interact", (Some(me)));
+}
+```
+
+- Writing `implements { "path"; }` after the class line makes the class implement that interface. The path is a Blueprint interface (`/Game/BPI_Usable`) or a C++ one (`/Script/Module.Name`), and several can be listed. Does Implement Interface in a Blueprint becomes true, and calls from Message nodes and from interface-typed pins arrive.
+- A fn with the name of an interface function is its implementation (Interact is `interact`, CanUse is `can_use`). Write the arguments in the same order and types as the inputs, and the output as the return value.
+- A function that is not written does nothing when called, and its outputs are zero values (the same as leaving it unimplemented in a Blueprint).
+- A function with two or more outputs, or with a by-reference input, cannot be implemented by a fn. The same goes for a fn whose argument types or count differ. LogMolt shows `cannot implement ...` or `different parameters`, and the function is treated as not written.
+- The fn name is turned into the UE spelling to compare (`can_use` → CanUse). A function whose name has spaces or symbols cannot be implemented.
+- To call from Rust, give `bp_fn!` the path of the interface. When the target does not implement it, nothing happens and the result is `None` or `false`. Two or more outputs come back as a tuple (`-> (i32, bool)`).
+- `obj.implements("path")` tells whether an object implements it (Does Implement Interface in a Blueprint).
+- When the path is not found or is not an interface, LogMolt shows `implements ... cannot be used` and only that interface is left out. The path is a string, so a Blueprint interface that nothing else references is not packaged (add it to Additional Asset Directories to Cook).
+- C++ code that calls virtual functions through `Cast<IFoo>(obj)` is not reached (the same as an implementation in a Blueprint). Code that calls `IFoo::Execute_Function(obj)` is.
+- Adding or removing `implements` is a swap that changes the shape of the class.
 
 ### Subsystems and commands
 
@@ -1235,22 +1269,26 @@ Nodes the machine writes
 | Map Add, Remove, Find, Contains, Keys, Values, Length, Clear | `HashMap` operations. Nodes that change the map only when it is a variable |
 | Functions and custom events of this Blueprint | `self.name(...)`. RPC events are `rpc!(self.name(...))` |
 | Functions of another Blueprint | `bp_fn!` |
-| Call and Bind of an event dispatcher | `self.name(...)`, `obj.bind("Name", self, "rust_fn")` |
+| Call, Bind, Unbind and Unbind All of an event dispatcher | `self.name(...)`, `obj.bind("Name", self, "rust_fn")`, `obj.unbind(...)`, `obj.unbind_all("Name")` |
+| Call of an event dispatcher of another Blueprint | `call_event!(obj, "class path", "Name", (arguments))` |
+| Calls to interface functions (Message nodes), Does Implement Interface | `bp_fn!(obj, "interface path", "Name", (arguments))`, `obj.implements("path")` |
+| Interfaces this Blueprint implements | `implements { ... }` after the class line, and fns with the names of the interface functions |
 | Add Component | `add_component_at` (with a place), `add_component_with` |
-| Spawn Actor from Class (with the class picked on the pin) | `spawn_class` |
-| Create Widget, Construct Object from Class (with the class picked on the pin) | `create_widget_of`, `new_object_of` |
-| Set Timer by Event (the event is one of this Blueprint with no inputs, and the handle is not used) | `self.set_timer("function", seconds, looping)` |
+| Spawn Actor from Class | `spawn_class`. When a variable is wired to the class pin, its value is passed. With Expose on Spawn variables it becomes `spawn_class_with` |
+| Create Widget, Construct Object from Class | `create_widget_of`, `new_object_of`. Expose on Spawn variables are set on the line after it is made |
+| Set Timer by Event (the event is one of this Blueprint with no inputs) | `self.set_timer("function", seconds, looping)`. When the handle is used it becomes `self.set_timer_handle(...)`, and nodes that take the handle (Clear and Invalidate Timer by Handle, Is Timer Active by Handle and so on) become the `KismetSystemLibrary` functions |
+| A function with a by-reference input (when the input pin reads a variable) | A line follows that writes the returned value back to that variable (a Blueprint changes the variable itself) |
 | Delay, Latent functions | `delay(...).await`, `latent(|info| ...).await`. Everything after it is wrapped in `spawn_task(self, async move { ... })` |
 | Timeline (float tracks; Play, Play from Start, Reverse, Reverse from End, Stop) | The functions in the table above |
 | Collapsed graphs, other macros | Expanded in place |
 
 What is not written (the function becomes `todo!()`)
 
-- Calls to interface functions (Molt has no door for interfaces), and Unbind of a delegate.
+- Call of a delegate declared in C++.
 - A Timeline that loops or plays by itself, vector, color and event tracks, and Set New Time.
 - MultiGate, and a loop made by wiring execution back to an earlier step.
-- A wait inside a function that returns a value, Spawn Actor and Create Widget that pass Expose on Spawn variables, and a call to the parent's function when it has a body.
-- Set Timer by Event when its timer handle is used (Molt timers are set and cleared by function name), Format Text with a wired format, and Set Array Elem with Size to Fit on.
+- A wait inside a function that returns a value, and a call to the parent's function when it has a body.
+- Format Text with a wired format, and Set Array Elem with Size to Fit on.
 - Input nodes (keys and input actions). They are not written as entries and are listed at the head of the file as `// input:`. Ask `key_pressed` in tick, or keep the input on the UE side and call a fn from there.
 - Functions that are not in `ue.rs` (the reason is in `molt/ue_skipped.txt`).
 
@@ -1262,6 +1300,9 @@ Where the shape differs from the Blueprint
 | Delay | When called again while waiting, a Blueprint drops the later call. The Rust waits once per call |
 | Writing a RepNotify variable | A line that calls the OnRep function follows the write. A Blueprint's Set w/ Notify calls OnRep on the spot, while Molt's `notify` is called only where the value arrives |
 | Format Text | Numbers come out the Rust way. A Blueprint writes 1000 as "1,000" |
+| Set Timer by Event | Setting two timers on the same event: a Blueprint runs both when the handles go to different places. The Rust keeps only the later one (one timer per function) |
+| An interface function with two or more outputs | The fn name gets `_impl` at the end, and calls through the interface do not reach it (a Rust fn returns one value) |
+| Defaults of variables that hold a class or an asset | They cannot be written on the props line, so they become lines at the top of `begin_play`. A value is set only when the variable is empty at that moment. A value that was cleared on purpose on a placed instance goes back to the default |
 | Create Widget | The Owning Player pin is not used; the object itself is passed |
 | Set | Held as a `Vec`, in the order items were added |
 | Names | When a variable and a function collide, the function gets `_fn`; when two variables collide, the later one gets `_2`; Rust keywords (`box`, `type` and the like) get a trailing `_` |
@@ -1285,7 +1326,7 @@ How to read the steps of a function that became `todo!()`
 
 For the door Blueprint of the engine template (component tree, construction script, Timeline, overlap events, Add Component), all 7 functions were written. The output was put into a game without any hand edits and run side by side with the original: the meshes it builds are placed the same, the open and closed positions are the same, and so are the panel positions when the door is set to two panels.
 
-A Blueprint that gathers replicated variables, RPCs, DoOnce, FlipFlop, Gate, Format Text, map, set, array, a loop with Break, Set Timer by Event and Construct Object had all 20 of its functions written. Calling the same events in the same order on the original and on the output left every variable with the same value. This was run on one machine; behaviour across the network has not been looked at.
+A Blueprint that gathers replicated variables, RPCs, DoOnce, FlipFlop, Gate, Format Text, map, set, array, a loop with Break, Set Timer by Event, Construct Object, Spawn and Construct from a class variable, Expose on Spawn, Bind, Call, Unbind and Unbind All on an event dispatcher of another Blueprint, calls to interface functions, and timer handles (set, ask, clear by handle) had all 27 of its functions written. Calling the same events in the same order on the original and on the output left every variable with the same value. This was run on one machine; behaviour across the network has not been looked at.
 
 To move step by step without deleting the Blueprint, make the Rust class, change the Blueprint's parent to it, then move the functions to Rust one at a time and delete them from the Blueprint graph. The Blueprint stays as a shell that holds the Details panel values and the references from other assets.
 
@@ -1315,7 +1356,6 @@ Not built:
 - Making a FastArray (FFastArraySerializer) in Rust. Make it as a C++ USTRUCT and use it as a prop type. A replicated Rust `Vec` prop is compared as a whole even when one element changes.
 - Dedicated Server builds.
 - Map keys of float or struct. Arguments of an `options_enum!` type in fns, and arguments returned by reference.
-- A way to unbind a bound delegate.
 - Creating structs or UENUMs in UE from Rust. props and fns can use the UE structs and enums in `ue.rs`. Write list-choice values with `options_enum!` in [Props chosen from a list](#props-chosen-from-a-list) (UE sees a string). Make UENUMs and structs in C++ or in the editor when you need them.
 - Key, mouse movement, and hover events on UserWidget.
 - Rust classes whose parent is a WBP.
@@ -1479,6 +1519,7 @@ The explanations are in each section. This is only the way to them
 | Write console commands and Subsystems | [Subsystems and commands](#subsystems-and-commands) |
 | Write functions callable from BP | [Function libraries](#function-libraries) |
 | Use a BP or C++ class as the parent | [Inheritance](#inheritance) |
+| Implement and call interfaces | [Interfaces](#interfaces) |
 | Send values and calls in multiplayer | [Replication and RPC](#replication-and-rpc) |
 
 ### Shipping
