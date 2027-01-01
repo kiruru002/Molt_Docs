@@ -1355,7 +1355,7 @@ BP と形が変わる所
 
 エンジンのテンプレートの扉の BP(コンポーネントの木・コンストラクションスクリプト・Timeline・重なりのイベント・Add Component)は、7 つの関数が全部書かれた。出力を手直しせずにゲームへ入れ、元の BP と並べて動かすと、組み上がったメッシュの置き方、開いた・閉じた場所、扉を 2 枚にしたときの板の場所が同じになった
 
-送る変数・RPC・DoOnce・FlipFlop・Gate・Format Text・マップ・集合・配列・中断つきの輪・Set Timer by Event・Construct Object・クラスを入れた変数からの Spawn と Construct・Expose on Spawn・ほかの BP のイベントディスパッチャーの Bind と Call と Unbind と Unbind All・インターフェースの関数の呼び出し・タイマーのハンドル(掛ける・聞く・ハンドルで止める)・MultiGate(Reset つき)・Set Members in Struct・Get Class Defaults・Get Data Table Row(行の構造体はエディタで作った物)・非同期のノード(Async Save Game to Slot)・Timeline(ループして自動で始まる物、ベクトルと色とイベントのトラック、Set New Time)・実行線を戻して作った輪・Create Widget・ソフト参照の変数と Async Load Asset を 1 つに集めた BP は、38 個の関数が全部書かれた。元の BP と同じ順にイベントを呼ぶと、終わりの変数の値が全部同じになった。親の BP の関数を上書きして Parent のノードで親を呼ぶ子の BP も、書かれた物が元と同じ値を返した。1 台で動かした結果で、ネット越しの動きは見ていない
+送る変数・RPC・DoOnce・FlipFlop・Gate・Format Text・マップ・集合・配列・中断つきの輪・Set Timer by Event・Construct Object・クラスを入れた変数からの Spawn と Construct・Expose on Spawn・ほかの BP のイベントディスパッチャーの Bind と Call と Unbind と Unbind All・インターフェースの関数の呼び出し・タイマーのハンドル(掛ける・聞く・ハンドルで止める)・MultiGate(Reset つき)・Set Members in Struct・Get Class Defaults・Get Data Table Row(行の構造体はエディタで作った物)・非同期のノード(Async Save Game to Slot)・Timeline(ループして自動で始まる物、ベクトルと色とイベントのトラック、Set New Time)・実行線を戻して作った輪・Create Widget・ソフト参照の変数と Async Load Asset・Async Load Class Asset を 1 つに集めた BP は、39 個の関数が全部書かれた。元の BP と同じ順にイベントを呼ぶと、終わりの変数の値が全部同じになった。親の BP の関数を上書きして Parent のノードで親を呼ぶ子の BP も、書かれた物が元と同じ値を返した。1 台で動かした結果で、ネット越しの動きは見ていない
 
 BP を消さずに進めるときは、Rust のクラスを作って BP の親をそれに替え、関数を 1 つずつ Rust へ移して BP のグラフから消す。BP は、詳細パネルの値とほかのアセットからの参照を持つ殻として残る
 
