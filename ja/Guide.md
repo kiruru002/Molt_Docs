@@ -501,7 +501,7 @@ UE の型との対応(props、fns の引数と戻り値、UE の関数の包み�
 - 初期値は構造体・配列・マップも書ける。ハンドルの props は初期値を書けず、いつも無い(None)から始まる
 - ハンドルの props に入れている間、相手は GC で消えない
 - 親のクラスと同じ名前の props は作られず、LogMolt に `hides a property of the parent class` が出る
-- fns は `名前(引数: 型, ...) -> 戻り値の型;`。戻り値は 1 つで、参照で返す引数と `options_enum!` の型の引数は書けない。引数は合わせて 32 マスまで(`Vec3`・`Rot` は 3、`Color` は 4、ほかは 1)
+- fns は `名前(引数: 型, ...) -> 戻り値の型;`。戻り値は値 1 つか、2〜4 個の組(`-> (bool, Vec3)`)。組は、UE から見ると出力のピンが同じ順に並んだ関数になる(BP の関数の出力と同じ形。名前は Out1・Out2…で、インターフェースの実装・親の関数の上書きならその関数の出力の名前)。参照で返す引数と `options_enum!` の型の引数は書けない。引数は合わせて 32 マスまで(`Vec3`・`Rot` は 3、`Color` は 4、ほかは 1)
 
 fns に下の名前と形で書いた関数は、UE のイベントから呼ばれる。ほかは、UE(BP のノード・タイマー・デリゲート)から呼べる関数になる。BP の右クリックのメニューに出て、保存するとすぐ増える・消える。UE の親のクラスの関数と同じ名前の fns は、親の関数の項目から呼ぶ
 
@@ -534,7 +534,7 @@ fns に下の名前と形で書いた関数は、UE のイベントから呼ば�
 - 親のクラスの性質(設定ファイルから値を読む Config、レベルに置けない NotPlaceable など)は、BP の子と同じく継ぐ。設定ファイルから値を読む親なら、Rust のクラス自身の節 `[/Script/MoltGame.名前]` に書いた値も読む。節に無い値は親の値になる。Rust の props は設定ファイルから読まない
 - Rust のクラスを親にした BP が BeginPlay などのイベントを自分で書くと、BP 同士の親子と同じく、Parent のノードで親を呼ばない限り Rust の関数は動かない。新しく作った BP には UE が Parent のノードを置く。呼んでいないと BP のコンパイルで警告が出る
 - 親の分も動かしたいときは、子の関数から親の関数を呼ぶ。呼ばなければ親の分は動かない。親が Rust のクラスなら `Brute::begin_play(self.0)`、BP なら `blueprint_parent!` の型の `EnemyBase::begin_play(self.0)`(`begin_play`・`tick`・`end_play`・`draw_hud`)。Rust の親は、クラスの並びで子より先に書く
-- 親の BP が自分で作った関数は、同じ名前・同じ形の fns を書くと上書きになる(名前は、空白・`_`・大文字小文字だけが違ってもよい。BP の「Take Hit」は `take_hit`。BP の「関数をオーバーライド」と同じ。親の BP のグラフや UE がその名前で呼ぶと、Rust の関数が動く)。出力は 1 つまでで、戻り値に書く。形が違うと上書きにならず、LogMolt に `has the same name as the UE function ... Rename it` が出る
+- 親の BP が自分で作った関数は、同じ名前・同じ形の fns を書くと上書きになる(名前は、空白・`_`・大文字小文字だけが違ってもよい。BP の「Take Hit」は `take_hit`。BP の「関数をオーバーライド」と同じ。親の BP のグラフや UE がその名前で呼ぶと、Rust の関数が動く)。出力は戻り値に書く(2〜4 個なら組)。形が違うと上書きにならず、LogMolt に `has the same name as the UE function ... Rename it` が出る
 - 上書きの中から親の分を動かすのは `parent_fn!(self, "/Game/Enemies/BP_EnemyBase", "TakeHit", (5) -> i32)`(BP の「Parent: 関数名」のノード)。書き方と戻りは `bp_fn!` と同じで、`bp_fn!` は一番下の上書きを、`parent_fn!` は書いたクラス(そこに無ければさらに上)の関数そのものを動かす。C++ のクラスの BlueprintNativeEvent なら C++ の中身が動く(`parent_fn!(self, "/Script/Engine.Character", "OnJumped", ())`)。クラスに自分自身を書くと、自分の上書きがもう一度呼ばれて終わらない
 - BeginPlay などの順番は、BP 同士の親子と同じく、親を呼んだ所で決まる。Rust の `begin_play` は BP のイベントの上書きとして動くため。BP は Parent のノード、Rust は親の関数を、先頭に置けば親から子へ動く。例えば C++ > BP1 > Rust1 > BP2 > Rust2 で全部が先頭で親を呼ぶなら、BP1 のグラフ → Rust1 → BP2 の Parent より後の節 → Rust2
 - Rust のクラスを親にした WBP は、親のクラスの名前を変える・並びから外すと、親を失う。その状態で保存しない
@@ -733,9 +733,9 @@ if target.implements("/Game/BPI_Usable") {
 ```
 
 - クラスの行の次に `implements { "パス"; }` を書くと、そのインターフェースを実装したクラスになる。パスは BP のインターフェース(`/Game/BPI_Usable`)か、C++ の物(`/Script/モジュール.名前`)で、いくつでも並べられる。BP の Does Implement Interface が true になり、Message のノードとインターフェース型のピンからの呼び出しが届く
-- インターフェースの関数と同じ名前の fns が、その実装になる(Interact は `interact`、CanUse は `can_use`)。引数は入力と同じ並び・同じ型で書き、出力は戻り値に書く
+- インターフェースの関数と同じ名前の fns が、その実装になる(Interact は `interact`、CanUse は `can_use`)。引数は入力と同じ並び・同じ型で書き、出力は戻り値に書く(出力が 2〜4 個なら、同じ順の組 `-> (i32, bool)`)
 - 書かなかった関数は、呼ばれても何もせず、出力は 0 の値になる(BP で実装しなかったときと同じ)
-- 出力が 2 つ以上の関数と、参照渡しの入力がある関数は、fns では実装にならない。引数の型や数が違う fns も同じ。LogMolt に `cannot implement ...` か `different parameters` が出て、その関数は書かなかった扱いになる
+- 出力が 5 つ以上の関数と、参照渡しの入力がある関数は、fns では実装にならない。引数の型や数が違う fns も同じ。LogMolt に `cannot implement ...` か `different parameters` が出て、その関数は書かなかった扱いになる
 - fns の名前は UE の綴りに直して比べる(`can_use` → CanUse)。同じ綴りが無ければ、空白・`_`・大文字小文字だけが違う BP の関数を実装する(BP で「Can Use」と付けた関数も `can_use`)。ほかの記号が入った名前の関数は実装できない
 - Rust から呼ぶのは、`bp_fn!` にインターフェースのパスを書く形。相手が実装していなければ何もせず、`None` か `false`。出力が 2 つ以上なら組で受ける(`-> (i32, bool)`)
 - 実装しているかは `obj.implements("パス")`(BP の Does Implement Interface)
@@ -1291,6 +1291,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | Set Members in Struct | 構造体を写しに取り、ピンが出ている項目だけ書き換えて、入力が読んでいた変数へ書き戻す。入力が配列の変数の項目(Get (a ref))なら、配列の中のその項目を入れ替えて、配列の変数へ書き戻す |
 | Subsystem を引くノード(Get EnhancedInputLocalPlayerSubsystem など。GameInstance・World・LocalPlayer・Engine の物) | `bp_fn!(Object::NULL, "/Script/Engine.SubsystemBlueprintLibrary", "GetLocalPlayerSubsystem", (Some(self), load::<Object>("クラスのパス")) -> Option<型>).flatten()`。UE がこのノードを展開して呼ぶ関数を、同じ引数で呼ぶ。エディタの Subsystem は書かれない |
 | 構造体のピンに書いた値(ベクトル・回転・色・トランスフォームのほか、`ue.rs` に出ている構造体) | `型 { 項目: 値, ..Default::default() }`。書いていない項目は UE の既定で、Rust の既定(0・false・空)と違う項目だけが出る |
+| 出力が 2〜4 個の関数 | 戻り値が組の fns(`-> (bool, Vec3)`)。Return のノードは `return (値, 値);`、呼ぶ側は出力のピンを組の要素(`.0`・`.1`)で読む |
 | Get Class Defaults | `ue_prop!(class_default(クラス) の物, "クラスのパス", "変数", 型).get()`。クラスは、ピンで選んだ物も、つないだ物(クラスを入れた変数)も書かれる |
 | Get Data Table Row | `table_row::<行の構造体>(表, 行の名前)` を読み、あれば Row Found、無ければ Row Not Found の側へ進む `if`。行が無かったときの出力は 0 の値 |
 | 非同期のノード(AI Move To・Play Montage・Async Save Game to Slot など、出口が後から鳴る物) | 元の関数を名前で呼んで仲立ちの物を作り(`bp_fn!`)、出口ごとの続きをこのクラスの関数にして `bind` し、最後に `Activate` を呼ぶ。足した関数は `fns` に並び、引数はその出口が渡す値 |
@@ -1333,8 +1334,7 @@ BP と形が変わる所
 | RepNotify の変数に書く | 書いた行の次に、OnRep の関数を呼ぶ行が入る。BP の Set w/ Notify は書いたその場でも OnRep を呼ぶが、Molt の `notify` は値が届いた側でだけ呼ばれるため |
 | Format Text | 数は Rust の書き方で出る。BP は 1000 を「1,000」と区切る |
 | Set Timer by Event | 同じイベントに 2 回掛けると、BP はハンドルを入れる先が別なら 2 つとも動く。Rust は後の 1 つだけが残る(タイマーは関数ごとに 1 つ) |
-| 出力が 2 つ以上の、親の関数の上書き | fns の名前の後ろに `_impl` が付き、その名前での呼び出しは親の関数に届く(Rust の fns は出力 1 つまで) |
-| 出力が 2 つ以上のインターフェースの関数 | fns の名前の後ろに `_impl` が付き、インターフェース越しの呼び出しは届かない(Rust の fns の戻り値は 1 つ) |
+| 出力が 5 つ以上か、出力の型が `ue.rs` に無い関数 | 戻り値なしで書かれ、BP の出力がコメントで残る。親の関数の上書き・インターフェースの関数なら、fns の名前の後ろに `_impl` が付き、その名前での呼び出しは届かない(Rust の fns の組は 4 個まで) |
 | クラスやアセットを指す変数の初期値 | props の行には書けないので、`begin_play` の頭で入れる行になる。入れるのは、その時点で空のときだけ。置いた実物でわざと空にした値は、初期値に戻る |
 | Create Widget | Owning Player のピンは使わず、自分を渡す |
 | 集合(Set) | `Vec` で持つ。並びは足した順 |
