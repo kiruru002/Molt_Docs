@@ -1236,6 +1236,7 @@ These let you run "edit, wait, read the result" without looking at the editor. F
 | `molt.Dump` | Writes `State.json`: the Rust classes (parent, kind of parent, fns, props, events, options) and the Blueprints that inherit them (compile status). |
 | `molt.BpToRust <Blueprint path or folder>` | Writes the Blueprint in Rust to `BpToRust/<Blueprint name>.rs`: functions it can write get their bodies, the others get `todo!()` with the steps as comments ([Rewriting a Blueprint in Rust](#rewriting-a-blueprint-in-rust)). Without the editor: `-run=MLT_BpToRust -Blueprint=<path>`. |
 | `molt.Props [words ...]` | Writes `Props.json`: the live Rust objects (Rust classes and the Blueprints that inherit them) and the current values of their props, per World. The PIE server and clients are listed as separate Worlds (`kind`, `net_mode`, `pie_instance`). With words, only objects whose name, label, class or Rust type contains one of them. Actors also get `location`. Up to 2000 objects at a time (beyond that, `truncated`). |
+| `molt.BpCompare <Blueprint path> <Rust type> [seconds] [event ...]` | During PIE, runs a Blueprint and the Rust class that rewrites it, compares them, and writes `BpCompare.json` ([Rewriting a Blueprint in Rust](#rewriting-a-blueprint-in-rust)) |
 | `molt.Test.PIEStart`, `molt.Test.PIEEnd` | Start PIE in a new window, or end it. The log shows `molt.Test: PIE started` / `ended`. |
 | `molt.Test.Compile <BP path>` | Recompiles a Blueprint. The log shows `molt.Test: compiled <path> status=<status>`. |
 | `molt.Test.Options <placed actor label> <UE name of the prop>` | Builds the list the Details panel shows, the same way, and logs it: `molt.Test: options <name> = a,b,c`. |
@@ -1258,7 +1259,7 @@ What the output holds
 | Replicated variables and RPCs | Replicated and RepNotify variables become `=> replicated(condition, notify = function)` on the props; events set to Run on Server and the like become `server`, `client` or `multicast` fns (`unreliable` unless Reliable is on). An Actor or component with Replicates on gets `replicated` on the class line |
 | Macros that keep state | DoOnce, FlipFlop and Gate each add one bool prop per macro (`do_once_1`, `flip_flop_1`, `gate_1`). MultiGate adds two (`multi_gate_1_data`, `multi_gate_1_started`) |
 | Initial value of a struct variable | Only the members that differ from 0, false and the empty string are written (`IntPoint { x: 3, ..Default::default() }`). When a member that cannot be written as an expression (enum, object, array and so on) differs from its default, the Blueprint's value stays in the comment at the end of the line |
-| Initial value of an array variable | The items set in the Blueprint are written as `vec![...]` (arrays of numbers, bool, strings and structs that are in `ue.rs`). Arrays of other types start empty, with the Blueprint value left in a comment |
+| Initial value of an array variable | The items set in the Blueprint are written as `vec![...]` (arrays of numbers, bool, strings, soft references and structs that are in `ue.rs`). Arrays of other types start empty, with the Blueprint value left in a comment |
 | The head of the file | The parent, interfaces, components, input nodes and timelines, the number of functions written (`written by machine: 7 of 7 functions`), and the result of `cargo check` |
 
 After writing, the output is run through `cargo check` on the spot. Only the functions that did not pass go back to `todo!()`, with the compiler's line as the reason. When the head says `cargo check: passed`, the file compiles as it is. The first run takes about a minute to compile molt; later runs take a few seconds. `molt.BpToRust <path> -nocheck` (`-NoCheck` for the commandlet) skips it.
@@ -1287,7 +1288,7 @@ Nodes the machine writes
 | Get Class Defaults | `ue_prop!(the object of class_default(class), "class path", "Variable", Type).get()`. Both a class picked on the pin and a wired class (a variable that holds a class) are written |
 | Get Data Table Row | Reads `table_row::<RowStruct>(table, row name)` and goes on with an `if`: Row Found when the row exists, Row Not Found when it does not. When the row does not exist the output is the zero value |
 | Async nodes (AI Move To, Play Montage, Async Save Game to Slot and the like, whose outputs fire later) | Calls the factory function by name to make the proxy object (`bp_fn!`), turns what follows each output into a function of this class and `bind`s it, then calls `Activate`. The added functions are listed in `fns`, and their arguments are the values that output passes |
-| Async Load Asset, Async Load Class Asset | Waits for `load_async` inside `spawn_task`, then calls what follows Completed (it becomes a function named `load_asset_completed(loaded)`). What follows right after the node goes on without waiting |
+| Async Load Asset, Async Load Class Asset, Async Load Assets | Waits for `load_async` inside `spawn_task`, then calls what follows Completed (it becomes a function named `load_asset_completed(loaded)`). What follows right after the node goes on without waiting. Async Load Assets: it loads the list one at a time in order (a Blueprint starts them together). The resulting list is the same, and what could not be loaded stays in it as an empty object |
 | Soft reference variables and pins | `String` (the path it points to). It passes as it is to UE functions that take a soft reference (Load Asset Blocking and the like) |
 | Disabled nodes | The execution wire passes straight through (the same as the Blueprint compiler). Disabled events (the faded BeginPlay and Tick that UE puts in a new Blueprint) are not written as functions |
 | Call, Bind, Unbind and Unbind All of an event dispatcher | `self.name(...)`, `obj.bind("Name", self, "rust_fn")`, `obj.unbind(...)`, `obj.unbind_all("Name")` |
@@ -1312,7 +1313,7 @@ What is not written (the function becomes `todo!()`)
 - A wait inside a function that returns a value, and a call to the parent's function in a Blueprint whose parent is a Rust class.
 - Set Members in Struct given an item of an array that is not a variable, such as a return value (a Blueprint changes the item in place), and Get Class Defaults that reads the defaults of the Blueprint being converted (after the move to Rust, write the initial value of the prop).
 - Get Data Table Row whose row struct has no Rust type (for example a wired table whose output is not connected to anything).
-- What follows an output of an async node when it reads an output of a step before that node (what follows becomes a separate function; put the value in a variable and it can be read). Async Load Assets, which loads a list of assets.
+- What follows an output of an async node when it reads an output of a step before that node (what follows becomes a separate function; put the value in a variable and it can be read).
 - Format Text with a wired format, and Set Array Elem with Size to Fit on.
 - Input nodes (keys and input actions). They are not written as entries and are listed at the head of the file as `// input:`. Ask `key_pressed` in tick, or keep the input on the UE side and call a fn from there.
 - Functions that are not in `ue.rs` (the reason is in `molt/ue_skipped.txt`).
@@ -1355,6 +1356,15 @@ For the door Blueprint of the engine template (component tree, construction scri
 A Blueprint that gathers replicated variables, RPCs, DoOnce, FlipFlop, Gate, Format Text, map, set, array, a loop with Break, Set Timer by Event, Construct Object, Spawn and Construct from a class variable, Expose on Spawn, Bind, Call, Unbind and Unbind All on an event dispatcher of another Blueprint, calls to interface functions, timer handles (set, ask, clear by handle), and MultiGate (with Reset), Set Members in Struct, Get Class Defaults and Get Data Table Row (with a row struct made in the editor), an async node (Async Save Game to Slot) and Timelines (one that loops and plays by itself; vector, color and event tracks; Set New Time), a loop made by wiring execution back, Create Widget, and soft reference variables with Async Load Asset and Async Load Class Asset had all 39 of its functions written. Calling the same events in the same order on the original and on the output left every variable with the same value. A child Blueprint that overrides a function of its parent Blueprint and calls the parent with a Parent node also returned the same values after it was written. This was run on one machine; behaviour across the network has not been looked at.
 
 To move step by step without deleting the Blueprint, make the Rust class, change the Blueprint's parent to it, then move the functions to Rust one at a time and delete them from the Blueprint graph. The Blueprint stays as a shell that holds the Details panel values and the references from other assets.
+
+To check by running that the rewritten Rust gives the same result as the original Blueprint
+
+- During PIE, `molt.BpCompare /Game/Folder/BP_Name RustTypeName`. It places one of each, calls the same events in the same order, and compares the Blueprint variables with the props of the same name. The result is one log line and `Saved/Molt/BpCompare.json`.
+- It calls every event and function written in the Blueprint that has no arguments and no return value, in name order. Names after the two arguments call only those, in that order. A number is the seconds to wait after the calls (1 by default; it waits for what follows Delay and timers).
+- The result is written after the wait. `result` is `running` from the moment the command is given, and becomes `same`, `same_but_incomplete`, `different` or `destroyed` at the end. `seq` goes up with every run (a running number while the editor is open).
+- It compares after every call, so the first event and variable that differ go into `first_difference`. The log says `same`, `same as far as compared, but not everything was compared` (an event could not be called or a variable is missing in Rust), or `different ... first after <event>: <variable>`.
+- Names are matched ignoring case, spaces and `_` (`Split Door` and `split_door`). For variables that point to objects, only whether they point to the same kind of object is compared. Decimals allow for the difference in width.
+- Only Actors are compared. The two are placed apart, so logic that depends on location differs by that much. Events with arguments, player input, and logic that goes on only when something else calls it are not driven by this tool.
 
 ### Settings
 
@@ -1508,6 +1518,7 @@ The explanations are in each section. This is only the way to them
 | Read the build result from a file (`LastReload.json`) | [Driving it from scripts or AI](#driving-it-from-scripts-or-ai) |
 | Write the list of classes and BPs to a file (`molt.Dump`) | [Driving it from scripts or AI](#driving-it-from-scripts-or-ai) |
 | Write the current props values to a file (`molt.Props`) | [Driving it from scripts or AI](#driving-it-from-scripts-or-ai) |
+| Run the rewritten Rust against the original Blueprint and compare (`molt.BpCompare`) | [Rewriting a Blueprint in Rust](#rewriting-a-blueprint-in-rust) |
 | Turn a Blueprint into Rust (`molt.BpToRust`) | [Rewriting a Blueprint in Rust](#rewriting-a-blueprint-in-rust) |
 | Start and end PIE, compile a BP (`molt.Test.*`) | [Driving it from scripts or AI](#driving-it-from-scripts-or-ai) |
 | Pause the automatic build during a series of edits (`.molt-hold`) | [Hot reload](#hot-reload) |

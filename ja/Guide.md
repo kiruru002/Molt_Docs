@@ -1239,6 +1239,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | `LastReload.json` | ビルドと差し替えのたびに書く。`seq` が進み、`result` が `building` から `reloaded`・`build_failed`・`apply_failed`・`tool_missing` に変わったら 1 回分が終わり。`diagnostics` に cargo のエラーと警告(`location` はファイル:行:列)、`reinstanced` に置き直したクラス |
 | `molt.Dump` | `State.json` に、Rust のクラス(親・親の種類・fns・props・events・options)と、それを継いだ BP(コンパイルの状態)を書く |
 | `molt.Props [語 ...]` | `Props.json` に、今ある Rust の実物(Rust のクラスとそれを継いだ BP)と props の今の値を、World ごとに書く。PIE のサーバーとクライアントは別の World として並ぶ(`kind`・`net_mode`・`pie_instance`)。語を付けると、名前・ラベル・クラス・Rust の型名にどれかを含む物だけ。アクターは `location` も。1 回に 2000 個まで(超えたら `truncated`) |
+| `molt.BpCompare <BP のパス> <Rust の型名> [秒] [イベント ...]` | PIE 中に、BP とそれを書き直した Rust のクラスを動かして比べ、`BpCompare.json` に書く([Blueprint を Rust に書き直す](#blueprint-を-rust-に書き直す)) |
 | `molt.BpToRust <BP のパスかフォルダー>` | BP を Rust にして `BpToRust/<BP の名前>.rs` に書く。書けた関数は本体まで、書けない関数は手順のコメントつきの `todo!()`([Blueprint を Rust に書き直す](#blueprint-を-rust-に書き直す))。エディタを開かないときは `-run=MLT_BpToRust -Blueprint=<パス>` |
 | `molt.Test.PIEStart`・`molt.Test.PIEEnd` | PIE を新しい窓で始める・終える。ログに `molt.Test: PIE started` / `ended` |
 | `molt.Test.Compile <BP のパス>` | BP をコンパイルし直す。ログに `molt.Test: compiled <パス> status=<状態>` |
@@ -1262,7 +1263,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | 送る変数と RPC | Replicated・RepNotify の変数は props の `=> replicated(条件, notify = 関数)`、Run on Server などのイベントは fns の `server`・`client`・`multicast`(Reliable でなければ `unreliable`)。Replicates を入れた Actor・コンポーネントは、クラスの行に `replicated` |
 | 状態を持つマクロ | DoOnce・FlipFlop・Gate は、マクロ 1 つにつき bool の props が 1 つ足される(`do_once_1`・`flip_flop_1`・`gate_1`)。MultiGate は 2 つ(`multi_gate_1_data`・`multi_gate_1_started`) |
 | 構造体の変数の初期値 | 0・false・空の文字と違う項目だけを書く(`IntPoint { x: 3, ..Default::default() }`)。式にできない項目(enum・物・配列など)が既定と違うときは、行末のコメントに BP の値が残る |
-| 配列の変数の初期値 | BP で入れてある項目を `vec![...]` で書く(数・bool・文字・`ue.rs` に出ている構造体の配列)。ほかの型の配列は空で始まり、BP の値をコメントで残す |
+| 配列の変数の初期値 | BP で入れてある項目を `vec![...]` で書く(数・bool・文字・ソフト参照・`ue.rs` に出ている構造体の配列)。ほかの型の配列は空で始まり、BP の値をコメントで残す |
 | ファイルの頭 | 親・インターフェース・コンポーネント・入力のノード・Timeline の一覧、書けた関数の数(`written by machine: 7 of 7 functions`)、`cargo check` の結果 |
 
 書き終えた後、出力はその場で `cargo check` に掛かる。通らなかった関数だけが `todo!()` に戻り、コンパイラの 1 行が理由として残る。頭の行が `cargo check: passed` なら、そのファイルはそのままコンパイルが通る。初回は molt のコンパイルで 1 分ほど、2 回目からは数秒。`molt.BpToRust <パス> -nocheck`(コマンドレットは `-NoCheck`)で省ける
@@ -1291,7 +1292,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | Get Class Defaults | `ue_prop!(class_default(クラス) の物, "クラスのパス", "変数", 型).get()`。クラスは、ピンで選んだ物も、つないだ物(クラスを入れた変数)も書かれる |
 | Get Data Table Row | `table_row::<行の構造体>(表, 行の名前)` を読み、あれば Row Found、無ければ Row Not Found の側へ進む `if`。行が無かったときの出力は 0 の値 |
 | 非同期のノード(AI Move To・Play Montage・Async Save Game to Slot など、出口が後から鳴る物) | 元の関数を名前で呼んで仲立ちの物を作り(`bp_fn!`)、出口ごとの続きをこのクラスの関数にして `bind` し、最後に `Activate` を呼ぶ。足した関数は `fns` に並び、引数はその出口が渡す値 |
-| Async Load Asset・Async Load Class Asset | `spawn_task` の中で `load_async` を待ち、読み終わったら Completed の続き(`load_asset_completed(loaded)` という関数になる)を呼ぶ。ノードのすぐ後ろの続きは、待たずに進む |
+| Async Load Asset・Async Load Class Asset・Async Load Assets | `spawn_task` の中で `load_async` を待ち、読み終わったら Completed の続き(`load_asset_completed(loaded)` という関数になる)を呼ぶ。ノードのすぐ後ろの続きは、待たずに進む。Async Load Assets は並びを 1 つずつ順に読む(BP はまとめて読み始める。結果の並びは同じで、読めなかった物は空の物で残る) |
 | ソフト参照の変数・ピン | `String`(指す先のパス)。ソフト参照を受ける UE の関数(Load Asset Blocking など)へ、そのまま渡る |
 | 無効にしたノード | 実行線を素通しにする(BP のコンパイルと同じ)。無効のイベント(新しい BP に UE が置く半透明の BeginPlay・Tick)は関数にしない |
 | イベントディスパッチャーの Call・Bind・Unbind・Unbind All | `self.name(...)`・`obj.bind("名前", self, "rust_fn")`・`obj.unbind(...)`・`obj.unbind_all("名前")` |
@@ -1317,7 +1318,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 - 書式をつないで渡す Format Text、Size to Fit を入れた Set Array Elem
 - 変数でない配列(関数の戻り値など)の項目を渡した Set Members in Struct(BP は項目そのものを書き換える)、変換している BP 自身のデフォルトを読む Get Class Defaults(Rust にした後は props の初期値を書く)
 - 行の構造体に Rust の型が無い Get Data Table Row(表をつないで渡し、出力をどこにもつないでいない形など)
-- 非同期のノードの出口の続きが、そのノードより前の手順の出力を読む形(続きは別の関数になる。変数に入れておけば読める)。アセットの並びを読む Async Load Assets
+- 非同期のノードの出口の続きが、そのノードより前の手順の出力を読む形(続きは別の関数になる。変数に入れておけば読める)
 - 入力のノード(キー・入力アクション)。入口として書かれず、ファイルの頭に `// input:` で並ぶ。tick の中で `key_pressed` を聞くか、入力は UE の側に残してそこから fns を呼ぶ
 - `ue.rs` に出ていない関数(理由は `molt/ue_skipped.txt`)
 
@@ -1359,6 +1360,15 @@ BP と形が変わる所
 送る変数・RPC・DoOnce・FlipFlop・Gate・Format Text・マップ・集合・配列・中断つきの輪・Set Timer by Event・Construct Object・クラスを入れた変数からの Spawn と Construct・Expose on Spawn・ほかの BP のイベントディスパッチャーの Bind と Call と Unbind と Unbind All・インターフェースの関数の呼び出し・タイマーのハンドル(掛ける・聞く・ハンドルで止める)・MultiGate(Reset つき)・Set Members in Struct・Get Class Defaults・Get Data Table Row(行の構造体はエディタで作った物)・非同期のノード(Async Save Game to Slot)・Timeline(ループして自動で始まる物、ベクトルと色とイベントのトラック、Set New Time)・実行線を戻して作った輪・Create Widget・ソフト参照の変数と Async Load Asset・Async Load Class Asset を 1 つに集めた BP は、39 個の関数が全部書かれた。元の BP と同じ順にイベントを呼ぶと、終わりの変数の値が全部同じになった。親の BP の関数を上書きして Parent のノードで親を呼ぶ子の BP も、書かれた物が元と同じ値を返した。1 台で動かした結果で、ネット越しの動きは見ていない
 
 BP を消さずに進めるときは、Rust のクラスを作って BP の親をそれに替え、関数を 1 つずつ Rust へ移して BP のグラフから消す。BP は、詳細パネルの値とほかのアセットからの参照を持つ殻として残る
+
+書き直した Rust が元の BP と同じ結果になるかを、動かして比べる
+
+- PIE 中に `molt.BpCompare /Game/Folder/BP_Name RustTypeName`。BP と Rust のクラスを 1 つずつ置き、同じイベントを同じ順に呼び、BP の変数と同じ名前の props を比べる。結果はログの 1 行と `Saved/Molt/BpCompare.json`
+- 呼ぶのは、BP に書いたイベントと関数のうち、引数も戻り値も無い物を名前の順に全部。後ろに名前を並べると、その順にそれだけを呼ぶ。数を書くと、呼んだ後に待つ秒数(既定は 1。Delay やタイマーの続きを待つ)
+- 結果は待ってから書かれる。打った時点で `result` が `running` になり、終わりで `same`・`same_but_incomplete`・`different`・`destroyed` に変わる。`seq` は打つたびに進む(エディタを開いている間の通し番号)
+- 呼ぶたびに比べるので、最初に違いが出たイベントと変数が `first_difference` に入る。ログは `same`・`same as far as compared, but not everything was compared`(呼べなかったイベントか Rust に無い変数がある)・`different ... first after <イベント>: <変数>` のどれか
+- 名前は、大文字小文字・空白・`_` を無視して合わせる(`Split Door` と `split_door`)。物を指す変数は、同じ種類の物を指しているかだけを見る。小数は型の幅の差を許す
+- 比べられるのは Actor だけ。2 つは離して置くので、場所に頼る処理はその分だけ違って出る。引数のあるイベント・遊び手の入力・ほかの物から呼ばれて進む処理は、この道具では動かない
 
 ### 設定
 
@@ -1512,6 +1522,7 @@ Shipping で出す画面は、`Config/DefaultEngine.ini` の `[/Script/EngineSet
 | ビルドの結果をファイルで読む(`LastReload.json`) | [スクリプトや AI から動かす](#スクリプトや-ai-から動かす) |
 | クラスと BP の一覧をファイルに書く(`molt.Dump`) | [スクリプトや AI から動かす](#スクリプトや-ai-から動かす) |
 | 今の props の値をファイルに書く(`molt.Props`) | [スクリプトや AI から動かす](#スクリプトや-ai-から動かす) |
+| 書き直した Rust を元の BP と動かして比べる(`molt.BpCompare`) | [Blueprint を Rust に書き直す](#blueprint-を-rust-に書き直す) |
 | BP を Rust にする(`molt.BpToRust`) | [Blueprint を Rust に書き直す](#blueprint-を-rust-に書き直す) |
 | PIE を始める・終える、BP をコンパイルする(`molt.Test.*`) | [スクリプトや AI から動かす](#スクリプトや-ai-から動かす) |
 | 続けて書き換える間、自動ビルドを止める(`.molt-hold`) | [ホットリロード](#ホットリロード) |
