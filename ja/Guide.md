@@ -1253,6 +1253,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | `uclass!` の親・props・fns・events | BP から機械で写す。props は変数の名前・型・初期値とコンポーネント、fns はイベントと関数の形、events はイベントディスパッチャー |
 | 関数の中身 | 中のノードが全部書けるときは、Rust の本体が書かれる。書けないノードが 1 つでもあれば `todo!()` になり、止まった理由(`not written by machine:`)とグラフの手順がコメントに残る |
 | コンポーネントの木 | `build_components` という関数になる。BP で変えてある設定(メッシュ・当たりの設定・場所など)ごと `add_component_with` で足す |
+| 関数ライブラリの BP | `ulibrary!` になる。関数は `self` を取らず、頭の引数が `world_context`(BP の隠れた WorldContext)。自分の関数の呼び出しは `Self::名前(world_context, ...)` |
 | コンストラクションスクリプト | `construction_script` という関数になる |
 | `begin_play` の先頭 | `build_components`、コンポーネントのイベントのバインド、`construction_script` の順に呼ぶ行が入る。BP に BeginPlay が無ければ `begin_play` が足される |
 | Timeline | トラックのキーが `const`、今の時間が props になり、`名前_play(forward, restart)`・`名前_stop()`・`名前_set_new_time(time)`・`名前_update(time)`・`名前_finished()` の関数ができる。イベントのトラックがあれば `名前_events(old, new, forward)` と、トラックごとの関数も。トラックの値を Finished やイベントのトラックの先で読んでいれば、その値も props になる(BP と同じく、最後の Update の値)。進め方は `play_timeline` |
