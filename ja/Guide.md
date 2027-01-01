@@ -1255,7 +1255,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | コンポーネントの木 | `build_components` という関数になる。BP で変えてある設定(メッシュ・当たりの設定・場所など)ごと `add_component_with` で足す |
 | コンストラクションスクリプト | `construction_script` という関数になる |
 | `begin_play` の先頭 | `build_components`、コンポーネントのイベントのバインド、`construction_script` の順に呼ぶ行が入る。BP に BeginPlay が無ければ `begin_play` が足される |
-| Timeline | トラックのキーが `const`、今の時間が props になり、`名前_play(forward, restart)`・`名前_stop()`・`名前_set_new_time(time)`・`名前_update(time)`・`名前_finished()` の関数ができる。イベントのトラックがあれば `名前_events(old, new, forward)` と、トラックごとの関数も。進め方は `play_timeline` |
+| Timeline | トラックのキーが `const`、今の時間が props になり、`名前_play(forward, restart)`・`名前_stop()`・`名前_set_new_time(time)`・`名前_update(time)`・`名前_finished()` の関数ができる。イベントのトラックがあれば `名前_events(old, new, forward)` と、トラックごとの関数も。トラックの値を Finished やイベントのトラックの先で読んでいれば、その値も props になる(BP と同じく、最後の Update の値)。進め方は `play_timeline` |
 | 送る変数と RPC | Replicated・RepNotify の変数は props の `=> replicated(条件, notify = 関数)`、Run on Server などのイベントは fns の `server`・`client`・`multicast`(Reliable でなければ `unreliable`)。Replicates を入れた Actor・コンポーネントは、クラスの行に `replicated` |
 | 状態を持つマクロ | DoOnce・FlipFlop・Gate は、マクロ 1 つにつき bool の props が 1 つ足される(`do_once_1`・`flip_flop_1`・`gate_1`)。MultiGate は 2 つ(`multi_gate_1_data`・`multi_gate_1_started`) |
 | 構造体の変数の初期値 | 0・false・空の文字と違う項目だけを書く(`IntPoint { x: 3, ..Default::default() }`)。式にできない項目(enum・物・配列など)が既定と違うときは、行末のコメントに BP の値が残る |
@@ -1299,13 +1299,14 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | 参照渡しの入力がある関数(入力のピンが変数を読んでいる物) | 返ってきた値を、その変数へ書き戻す行が続く(BP は変数そのものを書き換える) |
 | Delay・Latent の関数 | `delay(...).await`・`latent(|info| ...).await`。そこから後ろは `spawn_task(self, async move { ... })` に包まれる |
 | Timeline(float・ベクトル・色・イベントのトラック、Play・Play from Start・Reverse・Reverse from End・Stop・Set New Time、ループ、自動で始まる物、長さが最後の鍵の物) | 上の表の関数。自動で始まる物は `begin_play` の頭で始める |
+| 実行線を前の手順へ戻して作った輪 | 戻ってくる先から後ろを `'wire_1: loop { ... }` で囲み、戻る線が `continue 'wire_1;`、道の終わりが `break 'wire_1;` になる |
 | 畳んだグラフ・ほかのマクロ | 中身をその場に展開する |
 
 書かれない物(その関数は `todo!()` になる)
 
 - C++ で宣言したデリゲートの Call
-- Timeline の Direction の出力、Update の外(Finished・イベントのトラックの先)で読むトラックの値、重み付きの接線を持つカーブ、Timeline のコンポーネントの関数(Set Play Rate など)
-- 関数のグラフの中の MultiGate(BP は関数を抜けると通した出口を忘れる)、実行線を前の手順へ戻して作った輪
+- Timeline の Direction の出力、Timeline とつながっていない別のイベントから読むトラックの値、重み付きの接線を持つカーブ、Timeline のコンポーネントの関数(Set Play Rate など)
+- 関数のグラフの中の MultiGate(BP は関数を抜けると通した出口を忘れる)、Sequence の出口・輪の中・switch の中から、その外へ実行線を戻して作った輪(BP は Sequence の残りの出口を、戻った回数だけ後で実行する。Rust の `continue` と回数が合わない)
 - 戻り値のある関数の中の待ち、Rust のクラスを親にした BP の、親の関数の呼び出し
 - 書式をつないで渡す Format Text、Size to Fit を入れた Set Array Elem
 - 配列の要素を渡した Set Members in Struct(BP は要素そのものを書き換える)、変換している BP 自身のデフォルトを読む Get Class Defaults(Rust にした後は props の初期値を書く)
@@ -1349,7 +1350,7 @@ BP と形が変わる所
 
 エンジンのテンプレートの扉の BP(コンポーネントの木・コンストラクションスクリプト・Timeline・重なりのイベント・Add Component)は、7 つの関数が全部書かれた。出力を手直しせずにゲームへ入れ、元の BP と並べて動かすと、組み上がったメッシュの置き方、開いた・閉じた場所、扉を 2 枚にしたときの板の場所が同じになった
 
-送る変数・RPC・DoOnce・FlipFlop・Gate・Format Text・マップ・集合・配列・中断つきの輪・Set Timer by Event・Construct Object・クラスを入れた変数からの Spawn と Construct・Expose on Spawn・ほかの BP のイベントディスパッチャーの Bind と Call と Unbind と Unbind All・インターフェースの関数の呼び出し・タイマーのハンドル(掛ける・聞く・ハンドルで止める)・MultiGate(Reset つき)・Set Members in Struct・Get Class Defaults・Get Data Table Row(行の構造体はエディタで作った物)・非同期のノード(Async Save Game to Slot)・Timeline(ループして自動で始まる物、ベクトルと色とイベントのトラック、Set New Time)を 1 つに集めた BP は、35 個の関数が全部書かれた。元の BP と同じ順にイベントを呼ぶと、終わりの変数の値が全部同じになった。親の BP の関数を上書きして Parent のノードで親を呼ぶ子の BP も、書かれた物が元と同じ値を返した。1 台で動かした結果で、ネット越しの動きは見ていない
+送る変数・RPC・DoOnce・FlipFlop・Gate・Format Text・マップ・集合・配列・中断つきの輪・Set Timer by Event・Construct Object・クラスを入れた変数からの Spawn と Construct・Expose on Spawn・ほかの BP のイベントディスパッチャーの Bind と Call と Unbind と Unbind All・インターフェースの関数の呼び出し・タイマーのハンドル(掛ける・聞く・ハンドルで止める)・MultiGate(Reset つき)・Set Members in Struct・Get Class Defaults・Get Data Table Row(行の構造体はエディタで作った物)・非同期のノード(Async Save Game to Slot)・Timeline(ループして自動で始まる物、ベクトルと色とイベントのトラック、Set New Time)・実行線を戻して作った輪を 1 つに集めた BP は、36 個の関数が全部書かれた。元の BP と同じ順にイベントを呼ぶと、終わりの変数の値が全部同じになった。親の BP の関数を上書きして Parent のノードで親を呼ぶ子の BP も、書かれた物が元と同じ値を返した。1 台で動かした結果で、ネット越しの動きは見ていない
 
 BP を消さずに進めるときは、Rust のクラスを作って BP の親をそれに替え、関数を 1 つずつ Rust へ移して BP のグラフから消す。BP は、詳細パネルの値とほかのアセットからの参照を持つ殻として残る
 
