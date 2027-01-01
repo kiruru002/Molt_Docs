@@ -598,6 +598,7 @@ ue_prop!(player, "/Script/Engine.PlayerController", "bShowMouseCursor", bool).se
 - 呼べるクラスは、プロジェクト設定の Binding Classes の物。既定の `*` は、エンジン・有効なプラグイン・ゲームのモジュールの、パッケージ版にもあるクラスの全部(エディタ専用のクラスは入らない)
 - 構造体と enum は、UE の関数が使う物のほか、このプロジェクトの BP の変数にできる物(BlueprintType)が入り、props・fns の型にできる。このプロジェクトの物(ゲームのモジュール・プロジェクトの Plugins のプラグイン・エディタで作った構造体と enum)は `ue_project` に、エンジンの物は `molt` の `ue.rs` に入る。エンジンの物で関数が使っていない物は、Binding Classes に個別に書く(`/Script/Engine.AlphaBlend`)。enum の props・fns は、BP ではその enum のプルダウンになる
 - ゲームの Rust では `use ue_project::*;` で、このプロジェクトの型と `molt` の物の両方が使える
+- `molt.BpToRust` の下書きも、ワークスペースに `ue_project` があれば `use ue_project::*;` で始まる(エディタで作った構造体・enum を使う BP のため)。無ければ `use molt::*;`
 - `ue.rs` の enum の項目名は UE の名前のまま(`ECollisionChannel::ECC_Pawn`)。Rust の名前にできない記号は `_`、日本語などは文字コード(ステージ → `u30B9_u30C6_u30FC_u30B8`)、予約語と重なる名前は後ろに `_` が付く。直した後に名前が重なった項目は、どれにも値が付く(`Wide_Shot_5`・`Wide_Shot_6`)。名前は項目の並びに依らないので、C++ で項目を足しても今ある名前は変わらない(重なる項目を足したときは名前が変わり、Rust のコンパイルで止まる)。UE の値は `value()`、値からは `from_value()`、`i32` が要る所へは `i32::from(値)`。`ue.rs` が知らない値(C++ で足したばかりの項目)は最初の項目として読む
 - エディタで作った構造体・enum(User Defined Struct・User Defined Enum)は、エディタで付けた名前で入る。項目名は snake_case。直した後に名前が重なった項目は、どれにも中の名前から作った印が付く(`hit_points_7eb9`)
 - このプロジェクトの型を変えると、エディタが `ue_project` を書き直してビルドする。見るのは起動時・Live Coding の後・構造体と enum のアセットの保存。変わった型の名前は右下とログ(LogMolt)に出る。Rust が消えた項目を使っていれば、そのビルドが止まる(前の動きのまま)。作り直すのは `ue_project` から先だけで、1 秒かからない
@@ -621,6 +622,7 @@ ue_prop!(player, "/Script/Engine.PlayerController", "bShowMouseCursor", bool).se
 | `load::<T>("パス")` / `exists("パス")` | 読む(無ければ None と Error 1 行)/ 読み込まずに有無だけを見る |
 | `class_of::<T>()` | `uclass!` のクラスそのもの。TSubclassOf を受け取る関数に渡す |
 | `class_default(クラス)` | クラスのデフォルトの物(BP の Get Class Defaults が読む物)。クラスは `load`・`class_of`・クラスを入れた変数の値。変数は `ue_prop!` で読む。読むための口で、ここへ書くと後から作る物すべての初期値が変わる |
+| `table_row::<行の構造体>(表, "行の名前")` | データテーブルの行を 1 つ読む(BP の Get Data Table Row)。`Option` で返り、行が無い・表でない物を渡した・型が表の行の構造体でもその親でもないときは `None`(型が合わないときは LogMolt に Warning)。行の構造体は `ue.rs`・`ue_project` の型。読むたびに行を丸ごと写すので、毎フレーム同じ行を読むなら値を持っておく |
 
 `ctx` は、どの世界かを決める物。自分(`*self`)でよい。作れなければ None が返り、LogMolt に理由が出る
 
@@ -1282,6 +1284,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | 親が BP のとき | ファイルの頭に `blueprint_parent!` の行が付く。BP が BeginPlay を書いていなくて、機械が `begin_play` を足したときは、親の BP の BeginPlay を呼ぶ行も入る |
 | Set Members in Struct | 構造体を写しに取り、ピンが出ている項目だけ書き換えて、入力が読んでいた変数へ書き戻す |
 | Get Class Defaults | `ue_prop!(class_default(クラス) の物, "クラスのパス", "変数", 型).get()`。クラスは、ピンで選んだ物も、つないだ物(クラスを入れた変数)も書かれる |
+| Get Data Table Row | `table_row::<行の構造体>(表, 行の名前)` を読み、あれば Row Found、無ければ Row Not Found の側へ進む `if`。行が無かったときの出力は 0 の値 |
 | 無効にしたノード | 実行線を素通しにする(BP のコンパイルと同じ)。無効のイベント(新しい BP に UE が置く半透明の BeginPlay・Tick)は関数にしない |
 | イベントディスパッチャーの Call・Bind・Unbind・Unbind All | `self.name(...)`・`obj.bind("名前", self, "rust_fn")`・`obj.unbind(...)`・`obj.unbind_all("名前")` |
 | ほかの BP のイベントディスパッチャーの Call | `call_event!(obj, "クラスのパス", "名前", (引数))` |
@@ -1304,6 +1307,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 - 戻り値のある関数の中の待ち、Rust のクラスを親にした BP の、親の関数の呼び出し
 - 書式をつないで渡す Format Text、Size to Fit を入れた Set Array Elem
 - 配列の要素を渡した Set Members in Struct(BP は要素そのものを書き換える)、変換している BP 自身のデフォルトを読む Get Class Defaults(Rust にした後は props の初期値を書く)
+- 行の構造体に Rust の型が無い Get Data Table Row(表をつないで渡し、出力をどこにもつないでいない形など)
 - 入力のノード(キー・入力アクション)。入口として書かれず、ファイルの頭に `// input:` で並ぶ。tick の中で `key_pressed` を聞くか、入力は UE の側に残してそこから fns を呼ぶ
 - `ue.rs` に出ていない関数(理由は `molt/ue_skipped.txt`)
 
@@ -1342,7 +1346,7 @@ BP と形が変わる所
 
 エンジンのテンプレートの扉の BP(コンポーネントの木・コンストラクションスクリプト・Timeline・重なりのイベント・Add Component)は、7 つの関数が全部書かれた。出力を手直しせずにゲームへ入れ、元の BP と並べて動かすと、組み上がったメッシュの置き方、開いた・閉じた場所、扉を 2 枚にしたときの板の場所が同じになった
 
-送る変数・RPC・DoOnce・FlipFlop・Gate・Format Text・マップ・集合・配列・中断つきの輪・Set Timer by Event・Construct Object・クラスを入れた変数からの Spawn と Construct・Expose on Spawn・ほかの BP のイベントディスパッチャーの Bind と Call と Unbind と Unbind All・インターフェースの関数の呼び出し・タイマーのハンドル(掛ける・聞く・ハンドルで止める)・MultiGate(Reset つき)・Set Members in Struct・Get Class Defaults を 1 つに集めた BP は、31 個の関数が全部書かれた。元の BP と同じ順にイベントを呼ぶと、終わりの変数の値が全部同じになった。親の BP の関数を上書きして Parent のノードで親を呼ぶ子の BP も、書かれた物が元と同じ値を返した。1 台で動かした結果で、ネット越しの動きは見ていない
+送る変数・RPC・DoOnce・FlipFlop・Gate・Format Text・マップ・集合・配列・中断つきの輪・Set Timer by Event・Construct Object・クラスを入れた変数からの Spawn と Construct・Expose on Spawn・ほかの BP のイベントディスパッチャーの Bind と Call と Unbind と Unbind All・インターフェースの関数の呼び出し・タイマーのハンドル(掛ける・聞く・ハンドルで止める)・MultiGate(Reset つき)・Set Members in Struct・Get Class Defaults・Get Data Table Row(行の構造体はエディタで作った物)を 1 つに集めた BP は、32 個の関数が全部書かれた。元の BP と同じ順にイベントを呼ぶと、終わりの変数の値が全部同じになった。親の BP の関数を上書きして Parent のノードで親を呼ぶ子の BP も、書かれた物が元と同じ値を返した。1 台で動かした結果で、ネット越しの動きは見ていない
 
 BP を消さずに進めるときは、Rust のクラスを作って BP の親をそれに替え、関数を 1 つずつ Rust へ移して BP のグラフから消す。BP は、詳細パネルの値とほかのアセットからの参照を持つ殻として残る
 
