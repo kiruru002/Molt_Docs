@@ -533,6 +533,8 @@ There are two directions.
 - A Rust class inherits the class specifiers of its parent, as a BP child does (Config, which reads values from ini files; NotPlaceable, which keeps it out of levels; ...). With a Config parent, values written in the section of the Rust class itself, `[/Script/MoltGame.Name]`, are read too. Values missing from that section come from the parent. Rust props are not read from ini files.
 - When a BP with a Rust class as parent writes its own BeginPlay or other event, the Rust function does not run unless the BP calls the parent with a Parent node, just like a BP child of a BP. UE places the Parent node in a newly created BP. Without it, compiling the BP shows a warning.
 - To also run the parent's part, call the parent function from the child function. If you do not, the parent's part does not run. For a Rust parent, write `Brute::begin_play(self.0)`. For a BP parent, use the `blueprint_parent!` type: `EnemyBase::begin_play(self.0)` (`begin_play`, `tick`, `end_play`, `draw_hud`). A Rust parent is written before the child in the class list.
+- A function the parent BP made itself is overridden by a fn with the same name and the same shape (the same as Override Function in a Blueprint: when the parent's graph or UE calls that name, the Rust function runs). It can have at most one output, written as the return value. With a different shape it is not an override, and LogMolt shows `has the same name as the UE function ... Rename it`.
+- To run the parent's part from inside the override, use `parent_fn!(self, "/Game/Enemies/BP_EnemyBase", "TakeHit", (5) -> i32)` (the "Parent: Name" node in a Blueprint). It is written and returns like `bp_fn!`; `bp_fn!` runs the lowest override, and `parent_fn!` runs the function of the class you wrote (or of a class above it when that class has none). For a BlueprintNativeEvent of a C++ class the C++ body runs (`parent_fn!(self, "/Script/Engine.Character", "OnJumped", ())`). Writing the class itself there calls its own override again and never ends.
 - As between BPs, the order of BeginPlay and other events is set by where the parent is called, because Rust's `begin_play` runs as an override of the BP event. Put the Parent node (BP) or the parent function call (Rust) first, and they run from parent to child. For example, with C++ > BP1 > Rust1 > BP2 > Rust2 where each calls its parent first: BP1's graph → Rust1 → BP2's nodes after its Parent node → Rust2.
 - A WBP whose parent is a Rust class loses its parent if you change that class's name or remove it from the list. Do not save in that state.
 - For BP instances whose parent is a Rust class: a change in shape (adding or removing props or fns) resets the values set on the BP's variables during play back to their defaults. Rust props remain. Put values that must persist across swaps in props.
@@ -1247,7 +1249,7 @@ What the output holds
 | The top of `begin_play` | Lines that call `build_components`, bind the component events, and call `construction_script`, in that order. If the Blueprint has no BeginPlay, a `begin_play` is added |
 | Timelines | The keys of the tracks become `const`s, the current time becomes props, and the functions `name_play(forward, restart)`, `name_stop()`, `name_update(time)` and `name_finished()` are made |
 | Replicated variables and RPCs | Replicated and RepNotify variables become `=> replicated(condition, notify = function)` on the props; events set to Run on Server and the like become `server`, `client` or `multicast` fns (`unreliable` unless Reliable is on). An Actor or component with Replicates on gets `replicated` on the class line |
-| Macros that keep state | DoOnce, FlipFlop and Gate each add one bool prop per macro (`do_once_1`, `flip_flop_1`, `gate_1`) |
+| Macros that keep state | DoOnce, FlipFlop and Gate each add one bool prop per macro (`do_once_1`, `flip_flop_1`, `gate_1`). MultiGate adds two (`multi_gate_1_data`, `multi_gate_1_started`) |
 | The head of the file | The parent, interfaces, components, input nodes and timelines, the number of functions written (`written by machine: 7 of 7 functions`), and the result of `cargo check` |
 
 After writing, the output is run through `cargo check` on the spot. Only the functions that did not pass go back to `todo!()`, with the compiler's line as the reason. When the head says `cargo check: passed`, the file compiles as it is. The first run takes about a minute to compile molt; later runs take a few seconds. `molt.BpToRust <path> -nocheck` (`-NoCheck` for the commandlet) skips it.
@@ -1262,6 +1264,7 @@ Nodes the machine writes
 | Cast | `cast_ue::<T>()`. To a class made in Blueprint: `cast_class::<nearest UE type>("class path")` |
 | ForEachLoop, ForLoop, WhileLoop, the With Break variants, reverse ForEach | `for`, `while`. Break leaves that loop with `break 'loop_1` |
 | DoOnce, FlipFlop, Gate | An `if` on the prop. Reset, Open, Close and Toggle write the prop |
+| MultiGate (in the event graph) | Props keep which outputs already ran, and a `match` on the chosen number. StartIndex, IsRandom, Loop and Reset follow the same rules as the Blueprint |
 | Make, Break, split struct pins, Select, Make Array | A struct expression, a field read, `if` or `match`, `vec![]` |
 | Format Text (with the format written on the pin) | `format!` |
 | Array Length, Get, Contains, Find, Identical, Add, Add Unique, Insert, Set Array Elem, Append, Remove Item, Remove Index, Clear | `Vec` operations. Nodes that change the array only when it is a variable |
@@ -1269,6 +1272,9 @@ Nodes the machine writes
 | Map Add, Remove, Find, Contains, Keys, Values, Length, Clear | `HashMap` operations. Nodes that change the map only when it is a variable |
 | Functions and custom events of this Blueprint | `self.name(...)`. RPC events are `rpc!(self.name(...))` |
 | Functions of another Blueprint | `bp_fn!` |
+| A call to the parent's function (Parent: Name) | `parent_fn!(self, "parent path", "Name", (arguments))`. When the parent is a C++ class and the event has no body (BeginPlay and so on), nothing is written (the call does nothing) |
+| When the parent is a Blueprint | A `blueprint_parent!` line is put at the head of the file. When the Blueprint has no BeginPlay and the tool adds `begin_play`, a line that calls the parent Blueprint's BeginPlay is added too |
+| Disabled nodes | The execution wire passes straight through (the same as the Blueprint compiler). Disabled events (the faded BeginPlay and Tick that UE puts in a new Blueprint) are not written as functions |
 | Call, Bind, Unbind and Unbind All of an event dispatcher | `self.name(...)`, `obj.bind("Name", self, "rust_fn")`, `obj.unbind(...)`, `obj.unbind_all("Name")` |
 | Call of an event dispatcher of another Blueprint | `call_event!(obj, "class path", "Name", (arguments))` |
 | Calls to interface functions (Message nodes), Does Implement Interface | `bp_fn!(obj, "interface path", "Name", (arguments))`, `obj.implements("path")` |
@@ -1286,8 +1292,8 @@ What is not written (the function becomes `todo!()`)
 
 - Call of a delegate declared in C++.
 - A Timeline that loops or plays by itself, vector, color and event tracks, and Set New Time.
-- MultiGate, and a loop made by wiring execution back to an earlier step.
-- A wait inside a function that returns a value, and a call to the parent's function when it has a body.
+- MultiGate inside a function graph (a Blueprint forgets which outputs ran when the function returns), and a loop made by wiring execution back to an earlier step.
+- A wait inside a function that returns a value, and a call to the parent's function in a Blueprint whose parent is a Rust class.
 - Format Text with a wired format, and Set Array Elem with Size to Fit on.
 - Input nodes (keys and input actions). They are not written as entries and are listed at the head of the file as `// input:`. Ask `key_pressed` in tick, or keep the input on the UE side and call a fn from there.
 - Functions that are not in `ue.rs` (the reason is in `molt/ue_skipped.txt`).
@@ -1301,6 +1307,7 @@ Where the shape differs from the Blueprint
 | Writing a RepNotify variable | A line that calls the OnRep function follows the write. A Blueprint's Set w/ Notify calls OnRep on the spot, while Molt's `notify` is called only where the value arrives |
 | Format Text | Numbers come out the Rust way. A Blueprint writes 1000 as "1,000" |
 | Set Timer by Event | Setting two timers on the same event: a Blueprint runs both when the handles go to different places. The Rust keeps only the later one (one timer per function) |
+| An override of a parent's function with two or more outputs | The fn name gets `_impl` at the end, and calls by that name reach the parent's function (a Rust fn has at most one output) |
 | An interface function with two or more outputs | The fn name gets `_impl` at the end, and calls through the interface do not reach it (a Rust fn returns one value) |
 | Defaults of variables that hold a class or an asset | They cannot be written on the props line, so they become lines at the top of `begin_play`. A value is set only when the variable is empty at that moment. A value that was cleared on purpose on a placed instance goes back to the default |
 | Create Widget | The Owning Player pin is not used; the object itself is passed |
@@ -1326,7 +1333,7 @@ How to read the steps of a function that became `todo!()`
 
 For the door Blueprint of the engine template (component tree, construction script, Timeline, overlap events, Add Component), all 7 functions were written. The output was put into a game without any hand edits and run side by side with the original: the meshes it builds are placed the same, the open and closed positions are the same, and so are the panel positions when the door is set to two panels.
 
-A Blueprint that gathers replicated variables, RPCs, DoOnce, FlipFlop, Gate, Format Text, map, set, array, a loop with Break, Set Timer by Event, Construct Object, Spawn and Construct from a class variable, Expose on Spawn, Bind, Call, Unbind and Unbind All on an event dispatcher of another Blueprint, calls to interface functions, and timer handles (set, ask, clear by handle) had all 27 of its functions written. Calling the same events in the same order on the original and on the output left every variable with the same value. This was run on one machine; behaviour across the network has not been looked at.
+A Blueprint that gathers replicated variables, RPCs, DoOnce, FlipFlop, Gate, Format Text, map, set, array, a loop with Break, Set Timer by Event, Construct Object, Spawn and Construct from a class variable, Expose on Spawn, Bind, Call, Unbind and Unbind All on an event dispatcher of another Blueprint, calls to interface functions, timer handles (set, ask, clear by handle), and MultiGate (with Reset) had all 29 of its functions written. Calling the same events in the same order on the original and on the output left every variable with the same value. A child Blueprint that overrides a function of its parent Blueprint and calls the parent with a Parent node also returned the same values after it was written. This was run on one machine; behaviour across the network has not been looked at.
 
 To move step by step without deleting the Blueprint, make the Rust class, change the Blueprint's parent to it, then move the functions to Rust one at a time and delete them from the Blueprint graph. The Blueprint stays as a shell that holds the Details panel values and the references from other assets.
 

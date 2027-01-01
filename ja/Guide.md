@@ -534,6 +534,8 @@ fns に下の名前と形で書いた関数は、UE のイベントから呼ば�
 - 親のクラスの性質(設定ファイルから値を読む Config、レベルに置けない NotPlaceable など)は、BP の子と同じく継ぐ。設定ファイルから値を読む親なら、Rust のクラス自身の節 `[/Script/MoltGame.名前]` に書いた値も読む。節に無い値は親の値になる。Rust の props は設定ファイルから読まない
 - Rust のクラスを親にした BP が BeginPlay などのイベントを自分で書くと、BP 同士の親子と同じく、Parent のノードで親を呼ばない限り Rust の関数は動かない。新しく作った BP には UE が Parent のノードを置く。呼んでいないと BP のコンパイルで警告が出る
 - 親の分も動かしたいときは、子の関数から親の関数を呼ぶ。呼ばなければ親の分は動かない。親が Rust のクラスなら `Brute::begin_play(self.0)`、BP なら `blueprint_parent!` の型の `EnemyBase::begin_play(self.0)`(`begin_play`・`tick`・`end_play`・`draw_hud`)。Rust の親は、クラスの並びで子より先に書く
+- 親の BP が自分で作った関数は、同じ名前・同じ形の fns を書くと上書きになる(BP の「関数をオーバーライド」と同じ。親の BP のグラフや UE がその名前で呼ぶと、Rust の関数が動く)。出力は 1 つまでで、戻り値に書く。形が違うと上書きにならず、LogMolt に `has the same name as the UE function ... Rename it` が出る
+- 上書きの中から親の分を動かすのは `parent_fn!(self, "/Game/Enemies/BP_EnemyBase", "TakeHit", (5) -> i32)`(BP の「Parent: 関数名」のノード)。書き方と戻りは `bp_fn!` と同じで、`bp_fn!` は一番下の上書きを、`parent_fn!` は書いたクラス(そこに無ければさらに上)の関数そのものを動かす。C++ のクラスの BlueprintNativeEvent なら C++ の中身が動く(`parent_fn!(self, "/Script/Engine.Character", "OnJumped", ())`)。クラスに自分自身を書くと、自分の上書きがもう一度呼ばれて終わらない
 - BeginPlay などの順番は、BP 同士の親子と同じく、親を呼んだ所で決まる。Rust の `begin_play` は BP のイベントの上書きとして動くため。BP は Parent のノード、Rust は親の関数を、先頭に置けば親から子へ動く。例えば C++ > BP1 > Rust1 > BP2 > Rust2 で全部が先頭で親を呼ぶなら、BP1 のグラフ → Rust1 → BP2 の Parent より後の節 → Rust2
 - Rust のクラスを親にした WBP は、親のクラスの名前を変える・並びから外すと、親を失う。その状態で保存しない
 - Rust のクラスを親にした BP を置いた物は、形を変える差し替え(props・fns の増減)で、BP の変数に実行中に入った値が既定値に戻る。Rust の props は残る。差し替えをまたいで持ちたい値は props に置く
@@ -1251,7 +1253,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | `begin_play` の先頭 | `build_components`、コンポーネントのイベントのバインド、`construction_script` の順に呼ぶ行が入る。BP に BeginPlay が無ければ `begin_play` が足される |
 | Timeline | トラックのキーが `const`、今の時間が props になり、`名前_play(forward, restart)`・`名前_stop()`・`名前_update(time)`・`名前_finished()` の関数ができる |
 | 送る変数と RPC | Replicated・RepNotify の変数は props の `=> replicated(条件, notify = 関数)`、Run on Server などのイベントは fns の `server`・`client`・`multicast`(Reliable でなければ `unreliable`)。Replicates を入れた Actor・コンポーネントは、クラスの行に `replicated` |
-| 状態を持つマクロ | DoOnce・FlipFlop・Gate は、マクロ 1 つにつき bool の props が 1 つ足される(`do_once_1`・`flip_flop_1`・`gate_1`) |
+| 状態を持つマクロ | DoOnce・FlipFlop・Gate は、マクロ 1 つにつき bool の props が 1 つ足される(`do_once_1`・`flip_flop_1`・`gate_1`)。MultiGate は 2 つ(`multi_gate_1_data`・`multi_gate_1_started`) |
 | ファイルの頭 | 親・インターフェース・コンポーネント・入力のノード・Timeline の一覧、書けた関数の数(`written by machine: 7 of 7 functions`)、`cargo check` の結果 |
 
 書き終えた後、出力はその場で `cargo check` に掛かる。通らなかった関数だけが `todo!()` に戻り、コンパイラの 1 行が理由として残る。頭の行が `cargo check: passed` なら、そのファイルはそのままコンパイルが通る。初回は molt のコンパイルで 1 分ほど、2 回目からは数秒。`molt.BpToRust <パス> -nocheck`(コマンドレットは `-NoCheck`)で省ける
@@ -1266,6 +1268,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | Cast | `cast_ue::<T>()`。BP で作ったクラスへは `cast_class::<一番近い UE の型>("クラスのパス")` |
 | ForEachLoop・ForLoop・WhileLoop、中断つき(With Break)、逆順の ForEach | `for`・`while`。Break は、その輪を抜ける `break 'loop_1` |
 | DoOnce・FlipFlop・Gate | props の印を見る `if`。Reset・Open・Close・Toggle は印を書き換える |
+| MultiGate(イベントグラフの物) | 通した出口の印を props に持ち、選んだ番号の `match`。StartIndex・IsRandom・Loop・Reset は BP と同じ決まり |
 | Make・Break・ピンを分けた構造体・Select・Make Array | 構造体の式・項目の読み出し・`if` か `match`・`vec![]` |
 | Format Text(書式をピンに書いてある物) | `format!` |
 | 配列の Length・Get・Contains・Find・Identical・Add・Add Unique・Insert・Set Array Elem・Append・Remove Item・Remove Index・Clear | `Vec` の操作。中身を変える物は、配列が変数のときだけ |
@@ -1273,6 +1276,9 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | マップの Add・Remove・Find・Contains・Keys・Values・Length・Clear | `HashMap` の操作。中身を変える物は、マップが変数のときだけ |
 | この BP の関数・カスタムイベント | `self.name(...)`。RPC のイベントは `rpc!(self.name(...))` |
 | ほかの BP の関数 | `bp_fn!` |
+| 親の関数の呼び出し(Parent: 関数名) | `parent_fn!(self, "親のパス", "名前", (引数))`。親が C++ のクラスで中身の無いイベント(BeginPlay など)なら、何も書かれない(呼んでも何も起きないため) |
+| 親が BP のとき | ファイルの頭に `blueprint_parent!` の行が付く。BP が BeginPlay を書いていなくて、機械が `begin_play` を足したときは、親の BP の BeginPlay を呼ぶ行も入る |
+| 無効にしたノード | 実行線を素通しにする(BP のコンパイルと同じ)。無効のイベント(新しい BP に UE が置く半透明の BeginPlay・Tick)は関数にしない |
 | イベントディスパッチャーの Call・Bind・Unbind・Unbind All | `self.name(...)`・`obj.bind("名前", self, "rust_fn")`・`obj.unbind(...)`・`obj.unbind_all("名前")` |
 | ほかの BP のイベントディスパッチャーの Call | `call_event!(obj, "クラスのパス", "名前", (引数))` |
 | インターフェースの関数の呼び出し(Message のノード)・Does Implement Interface | `bp_fn!(obj, "インターフェースのパス", "名前", (引数))`・`obj.implements("パス")` |
@@ -1290,8 +1296,8 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 
 - C++ で宣言したデリゲートの Call
 - ループする Timeline・自動で始まる Timeline・ベクトルや色やイベントのトラック・Set New Time
-- MultiGate、実行線を前の手順へ戻して作った輪
-- 戻り値のある関数の中の待ち、親の関数の呼び出し(中身のある物)
+- 関数のグラフの中の MultiGate(BP は関数を抜けると通した出口を忘れる)、実行線を前の手順へ戻して作った輪
+- 戻り値のある関数の中の待ち、Rust のクラスを親にした BP の、親の関数の呼び出し
 - 書式をつないで渡す Format Text、Size to Fit を入れた Set Array Elem
 - 入力のノード(キー・入力アクション)。入口として書かれず、ファイルの頭に `// input:` で並ぶ。tick の中で `key_pressed` を聞くか、入力は UE の側に残してそこから fns を呼ぶ
 - `ue.rs` に出ていない関数(理由は `molt/ue_skipped.txt`)
@@ -1305,6 +1311,7 @@ BP と形が変わる所
 | RepNotify の変数に書く | 書いた行の次に、OnRep の関数を呼ぶ行が入る。BP の Set w/ Notify は書いたその場でも OnRep を呼ぶが、Molt の `notify` は値が届いた側でだけ呼ばれるため |
 | Format Text | 数は Rust の書き方で出る。BP は 1000 を「1,000」と区切る |
 | Set Timer by Event | 同じイベントに 2 回掛けると、BP はハンドルを入れる先が別なら 2 つとも動く。Rust は後の 1 つだけが残る(タイマーは関数ごとに 1 つ) |
+| 出力が 2 つ以上の、親の関数の上書き | fns の名前の後ろに `_impl` が付き、その名前での呼び出しは親の関数に届く(Rust の fns は出力 1 つまで) |
 | 出力が 2 つ以上のインターフェースの関数 | fns の名前の後ろに `_impl` が付き、インターフェース越しの呼び出しは届かない(Rust の fns の戻り値は 1 つ) |
 | クラスやアセットを指す変数の初期値 | props の行には書けないので、`begin_play` の頭で入れる行になる。入れるのは、その時点で空のときだけ。置いた実物でわざと空にした値は、初期値に戻る |
 | Create Widget | Owning Player のピンは使わず、自分を渡す |
@@ -1330,7 +1337,7 @@ BP と形が変わる所
 
 エンジンのテンプレートの扉の BP(コンポーネントの木・コンストラクションスクリプト・Timeline・重なりのイベント・Add Component)は、7 つの関数が全部書かれた。出力を手直しせずにゲームへ入れ、元の BP と並べて動かすと、組み上がったメッシュの置き方、開いた・閉じた場所、扉を 2 枚にしたときの板の場所が同じになった
 
-送る変数・RPC・DoOnce・FlipFlop・Gate・Format Text・マップ・集合・配列・中断つきの輪・Set Timer by Event・Construct Object・クラスを入れた変数からの Spawn と Construct・Expose on Spawn・ほかの BP のイベントディスパッチャーの Bind と Call と Unbind と Unbind All・インターフェースの関数の呼び出し・タイマーのハンドル(掛ける・聞く・ハンドルで止める)を 1 つに集めた BP は、27 個の関数が全部書かれた。元の BP と同じ順にイベントを呼ぶと、終わりの変数の値が全部同じになった。1 台で動かした結果で、ネット越しの動きは見ていない
+送る変数・RPC・DoOnce・FlipFlop・Gate・Format Text・マップ・集合・配列・中断つきの輪・Set Timer by Event・Construct Object・クラスを入れた変数からの Spawn と Construct・Expose on Spawn・ほかの BP のイベントディスパッチャーの Bind と Call と Unbind と Unbind All・インターフェースの関数の呼び出し・タイマーのハンドル(掛ける・聞く・ハンドルで止める)・MultiGate(Reset つき)を 1 つに集めた BP は、29 個の関数が全部書かれた。元の BP と同じ順にイベントを呼ぶと、終わりの変数の値が全部同じになった。親の BP の関数を上書きして Parent のノードで親を呼ぶ子の BP も、書かれた物が元と同じ値を返した。1 台で動かした結果で、ネット越しの動きは見ていない
 
 BP を消さずに進めるときは、Rust のクラスを作って BP の親をそれに替え、関数を 1 つずつ Rust へ移して BP のグラフから消す。BP は、詳細パネルの値とほかのアセットからの参照を持つ殻として残る
 
