@@ -478,7 +478,7 @@ UE の型との対応(props、fns の引数と戻り値、UE の関数の包み�
 | `i32` | int32、uint8・int8・int16・uint16、どの enum か分からない整数とビットフラグの enum |
 | `i64` | int64・uint32・uint64 |
 | `f32` / `f64` | float / double |
-| `String` | FString・FName・FText(相手の型で決まる。Rust の props は FString) |
+| `String` | FString・FName・FText・ソフト参照(相手の型で決まる。Rust の props は FString)。ソフト参照(TSoftObjectPtr・TSoftClassPtr)は、指す先のパスの文字(`/Game/Meshes/SM_Big.SM_Big`)。空の文字は「指していない」 |
 | `Vec3` / `Rot` / `Color` | FVector / FRotator(度)/ FLinearColor |
 | `Actor` などのハンドル、`Option<ハンドル>` | UObject のポインタ、弱い参照 |
 | `ue.rs` の構造体(`HitResult`・`Vector2D` など) | USTRUCT(運べない型・エディタだけ・廃止の項目は出ない) |
@@ -591,7 +591,8 @@ ue_prop!(player, "/Script/Engine.PlayerController", "bShowMouseCursor", bool).se
 - 関数が無くプロパティでしか触れない設定は `ue_prop!`。クラスのパスは、引数で受けた物など、呼ぶたびに違ってよい
 - C++ の UPROPERTY は、BP に見せていなくても(Config だけの物も)`ue_prop!` で読み書きできる。DeveloperSettings の値は、クラスの初期値の物を `load` で引いて渡す(`load::<Object>("/Script/<モジュール名>.Default__<クラス名>")`)。書いて変わるのはメモリの中の値だけで、ini には保存されない
 - BP で中身を差し替えられる C++ の関数(BlueprintNativeEvent)は、呼んだ物の BP・Rust の差し替えが動く(UE が C++ から呼ぶときと同じ)
-- ソフト参照・インターフェース・デリゲートを引数に取る関数などは出ない。理由は `Molt/molt/ue_skipped.txt`
+- インターフェース・デリゲートを引数に取る関数などは出ない。理由は `Molt/molt/ue_skipped.txt`
+- ソフト参照(TSoftObjectPtr・TSoftClassPtr)の引数・戻り値・変数は、指す先のパスの文字で行き来する。読み込むのは `load`(その場で)か `load_async(パス).await`(裏で)
 - 呼べるかどうかは、UE のリフレクションに乗っているかで決まる(テンプレートかどうかではない)。乗るのは UFUNCTION と BP で作った関数で、TArray・TSet・TMap の引数も [イベントとデータの流れ](#イベントとデータの流れ) の型の対応の表の型で渡る。BP の関数(`bp_fn!`)も同じ
 - UFUNCTION でない C++ の関数は呼べない。UFUNCTION(BlueprintCallable)を付けるか、[専用の口](#c-の関数を直に呼ぶ) で包む。専用の口は配列・マップを運べない
 - TMap のキーが構造体(`FVector`・`FGameplayTag` など)の関数は出ない。BP の Map で構造体をキーにした関数も、`bp_fn!` で呼べない
@@ -970,6 +971,7 @@ spawn_task(*self, async move {
 - カーブを使うときは、`t` をカーブに通す。キーの並びを書いて `curve_value(&キー, 時刻)` で値を出すか、カーブのアセットを読んで `CurveFloat` の `get_float_value` を使う。`curve_value` は UE のカーブと同じ式で、つなぎ方は `CurveInterp::Linear`・`Constant`・`Cubic`(傾きつき)。重み付きの傾きは扱わない
 - BP の Timeline の Play と Reverse(途中から折り返す動き)は、今の割合を props に持って書く。新しい動きを始めるたびに番号を進め、古い `timeline` の中では番号が違えば何もしない
 - BP の Timeline をそのままの進み方で動かす口が `play_timeline(forward, 長さ, ループするか, || 今の位置, |old, new, events, update| ...)`。位置(秒)を毎フレーム動かし、動くたびに後ろの関数を呼ぶ。`events` が true ならイベントを鳴らす所、`update` が true なら Update を鳴らす所で、false を返すと止まる。ループしない Timeline が端まで行くと true で明ける。ループするときは、端を越えたフレームに端まで進めてから反対の端へ飛び、越えた分だけ進む。`timeline_crossed(old, new, forward, 長さ, 鍵の時刻)` は、その動きがイベントの鍵をまたいだかを返す(境目は UE と同じ)。`molt.BpToRust` が Timeline のノードを書くのに使う
+- アセットやクラスを裏で読むのが `load_async::<T>(パス).await`(BP の Async Load Asset)。読み終わるまで待ち、読んだ物を `Option<T>` で返す。無いパス・空の文字は None で、ログに Error は出ない。もうメモリにある物でも、明けるのは早くて次のフレーム
 
 ```rust
 const TRACK: [CurveKey; 2] = [CurveKey::new(0.0, 0.0, CurveInterp::Cubic, 0.0, 7.3), CurveKey::new(0.3, 1.0, CurveInterp::Linear, 0.0, 0.0)];
@@ -1288,6 +1290,8 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | Get Class Defaults | `ue_prop!(class_default(クラス) の物, "クラスのパス", "変数", 型).get()`。クラスは、ピンで選んだ物も、つないだ物(クラスを入れた変数)も書かれる |
 | Get Data Table Row | `table_row::<行の構造体>(表, 行の名前)` を読み、あれば Row Found、無ければ Row Not Found の側へ進む `if`。行が無かったときの出力は 0 の値 |
 | 非同期のノード(AI Move To・Play Montage・Async Save Game to Slot など、出口が後から鳴る物) | 元の関数を名前で呼んで仲立ちの物を作り(`bp_fn!`)、出口ごとの続きをこのクラスの関数にして `bind` し、最後に `Activate` を呼ぶ。足した関数は `fns` に並び、引数はその出口が渡す値 |
+| Async Load Asset・Async Load Class Asset | `spawn_task` の中で `load_async` を待ち、読み終わったら Completed の続き(`load_asset_completed(loaded)` という関数になる)を呼ぶ。ノードのすぐ後ろの続きは、待たずに進む |
+| ソフト参照の変数・ピン | `String`(指す先のパス)。ソフト参照を受ける UE の関数(Load Asset Blocking など)へ、そのまま渡る |
 | 無効にしたノード | 実行線を素通しにする(BP のコンパイルと同じ)。無効のイベント(新しい BP に UE が置く半透明の BeginPlay・Tick)は関数にしない |
 | イベントディスパッチャーの Call・Bind・Unbind・Unbind All | `self.name(...)`・`obj.bind("名前", self, "rust_fn")`・`obj.unbind(...)`・`obj.unbind_all("名前")` |
 | ほかの BP のイベントディスパッチャーの Call | `call_event!(obj, "クラスのパス", "名前", (引数))` |
@@ -1312,7 +1316,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 - 書式をつないで渡す Format Text、Size to Fit を入れた Set Array Elem
 - 配列の要素を渡した Set Members in Struct(BP は要素そのものを書き換える)、変換している BP 自身のデフォルトを読む Get Class Defaults(Rust にした後は props の初期値を書く)
 - 行の構造体に Rust の型が無い Get Data Table Row(表をつないで渡し、出力をどこにもつないでいない形など)
-- 非同期のノードの出口の続きが、そのノードより前の手順の出力を読む形(続きは別の関数になる。変数に入れておけば読める)。Async Load Asset などの、ソフト参照を受けるノード
+- 非同期のノードの出口の続きが、そのノードより前の手順の出力を読む形(続きは別の関数になる。変数に入れておけば読める)。アセットの並びを読む Async Load Assets
 - 入力のノード(キー・入力アクション)。入口として書かれず、ファイルの頭に `// input:` で並ぶ。tick の中で `key_pressed` を聞くか、入力は UE の側に残してそこから fns を呼ぶ
 - `ue.rs` に出ていない関数(理由は `molt/ue_skipped.txt`)
 
@@ -1351,7 +1355,7 @@ BP と形が変わる所
 
 エンジンのテンプレートの扉の BP(コンポーネントの木・コンストラクションスクリプト・Timeline・重なりのイベント・Add Component)は、7 つの関数が全部書かれた。出力を手直しせずにゲームへ入れ、元の BP と並べて動かすと、組み上がったメッシュの置き方、開いた・閉じた場所、扉を 2 枚にしたときの板の場所が同じになった
 
-送る変数・RPC・DoOnce・FlipFlop・Gate・Format Text・マップ・集合・配列・中断つきの輪・Set Timer by Event・Construct Object・クラスを入れた変数からの Spawn と Construct・Expose on Spawn・ほかの BP のイベントディスパッチャーの Bind と Call と Unbind と Unbind All・インターフェースの関数の呼び出し・タイマーのハンドル(掛ける・聞く・ハンドルで止める)・MultiGate(Reset つき)・Set Members in Struct・Get Class Defaults・Get Data Table Row(行の構造体はエディタで作った物)・非同期のノード(Async Save Game to Slot)・Timeline(ループして自動で始まる物、ベクトルと色とイベントのトラック、Set New Time)・実行線を戻して作った輪を 1 つに集めた BP は、36 個の関数が全部書かれた。元の BP と同じ順にイベントを呼ぶと、終わりの変数の値が全部同じになった。親の BP の関数を上書きして Parent のノードで親を呼ぶ子の BP も、書かれた物が元と同じ値を返した。1 台で動かした結果で、ネット越しの動きは見ていない
+送る変数・RPC・DoOnce・FlipFlop・Gate・Format Text・マップ・集合・配列・中断つきの輪・Set Timer by Event・Construct Object・クラスを入れた変数からの Spawn と Construct・Expose on Spawn・ほかの BP のイベントディスパッチャーの Bind と Call と Unbind と Unbind All・インターフェースの関数の呼び出し・タイマーのハンドル(掛ける・聞く・ハンドルで止める)・MultiGate(Reset つき)・Set Members in Struct・Get Class Defaults・Get Data Table Row(行の構造体はエディタで作った物)・非同期のノード(Async Save Game to Slot)・Timeline(ループして自動で始まる物、ベクトルと色とイベントのトラック、Set New Time)・実行線を戻して作った輪・Create Widget・ソフト参照の変数と Async Load Asset を 1 つに集めた BP は、38 個の関数が全部書かれた。元の BP と同じ順にイベントを呼ぶと、終わりの変数の値が全部同じになった。親の BP の関数を上書きして Parent のノードで親を呼ぶ子の BP も、書かれた物が元と同じ値を返した。1 台で動かした結果で、ネット越しの動きは見ていない
 
 BP を消さずに進めるときは、Rust のクラスを作って BP の親をそれに替え、関数を 1 つずつ Rust へ移して BP のグラフから消す。BP は、詳細パネルの値とほかのアセットからの参照を持つ殻として残る
 
