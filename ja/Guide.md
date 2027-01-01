@@ -534,7 +534,7 @@ fns に下の名前と形で書いた関数は、UE のイベントから呼ば�
 - 親のクラスの性質(設定ファイルから値を読む Config、レベルに置けない NotPlaceable など)は、BP の子と同じく継ぐ。設定ファイルから値を読む親なら、Rust のクラス自身の節 `[/Script/MoltGame.名前]` に書いた値も読む。節に無い値は親の値になる。Rust の props は設定ファイルから読まない
 - Rust のクラスを親にした BP が BeginPlay などのイベントを自分で書くと、BP 同士の親子と同じく、Parent のノードで親を呼ばない限り Rust の関数は動かない。新しく作った BP には UE が Parent のノードを置く。呼んでいないと BP のコンパイルで警告が出る
 - 親の分も動かしたいときは、子の関数から親の関数を呼ぶ。呼ばなければ親の分は動かない。親が Rust のクラスなら `Brute::begin_play(self.0)`、BP なら `blueprint_parent!` の型の `EnemyBase::begin_play(self.0)`(`begin_play`・`tick`・`end_play`・`draw_hud`)。Rust の親は、クラスの並びで子より先に書く
-- 親の BP が自分で作った関数は、同じ名前・同じ形の fns を書くと上書きになる(BP の「関数をオーバーライド」と同じ。親の BP のグラフや UE がその名前で呼ぶと、Rust の関数が動く)。出力は 1 つまでで、戻り値に書く。形が違うと上書きにならず、LogMolt に `has the same name as the UE function ... Rename it` が出る
+- 親の BP が自分で作った関数は、同じ名前・同じ形の fns を書くと上書きになる(名前は、空白・`_`・大文字小文字だけが違ってもよい。BP の「Take Hit」は `take_hit`。BP の「関数をオーバーライド」と同じ。親の BP のグラフや UE がその名前で呼ぶと、Rust の関数が動く)。出力は 1 つまでで、戻り値に書く。形が違うと上書きにならず、LogMolt に `has the same name as the UE function ... Rename it` が出る
 - 上書きの中から親の分を動かすのは `parent_fn!(self, "/Game/Enemies/BP_EnemyBase", "TakeHit", (5) -> i32)`(BP の「Parent: 関数名」のノード)。書き方と戻りは `bp_fn!` と同じで、`bp_fn!` は一番下の上書きを、`parent_fn!` は書いたクラス(そこに無ければさらに上)の関数そのものを動かす。C++ のクラスの BlueprintNativeEvent なら C++ の中身が動く(`parent_fn!(self, "/Script/Engine.Character", "OnJumped", ())`)。クラスに自分自身を書くと、自分の上書きがもう一度呼ばれて終わらない
 - BeginPlay などの順番は、BP 同士の親子と同じく、親を呼んだ所で決まる。Rust の `begin_play` は BP のイベントの上書きとして動くため。BP は Parent のノード、Rust は親の関数を、先頭に置けば親から子へ動く。例えば C++ > BP1 > Rust1 > BP2 > Rust2 で全部が先頭で親を呼ぶなら、BP1 のグラフ → Rust1 → BP2 の Parent より後の節 → Rust2
 - Rust のクラスを親にした WBP は、親のクラスの名前を変える・並びから外すと、親を失う。その状態で保存しない
@@ -603,7 +603,7 @@ ue_prop!(player, "/Script/Engine.PlayerController", "bShowMouseCursor", bool).se
 - `ue.rs` の enum の項目名は UE の名前のまま(`ECollisionChannel::ECC_Pawn`)。Rust の名前にできない記号は `_`、日本語などは文字コード(ステージ → `u30B9_u30C6_u30FC_u30B8`)、予約語と重なる名前は後ろに `_` が付く。直した後に名前が重なった項目は、どれにも値が付く(`Wide_Shot_5`・`Wide_Shot_6`)。名前は項目の並びに依らないので、C++ で項目を足しても今ある名前は変わらない(重なる項目を足したときは名前が変わり、Rust のコンパイルで止まる)。UE の値は `value()`、値からは `from_value()`、`i32` が要る所へは `i32::from(値)`。`ue.rs` が知らない値(C++ で足したばかりの項目)は最初の項目として読む
 - エディタで作った構造体・enum(User Defined Struct・User Defined Enum)は、エディタで付けた名前で入る。項目名は snake_case。直した後に名前が重なった項目は、どれにも中の名前から作った印が付く(`hit_points_7eb9`)
 - このプロジェクトの型を変えると、エディタが `ue_project` を書き直してビルドする。見るのは起動時・Live Coding の後・構造体と enum のアセットの保存。変わった型の名前は右下とログ(LogMolt)に出る。Rust が消えた項目を使っていれば、そのビルドが止まる(前の動きのまま)。作り直すのは `ue_project` から先だけで、1 秒かからない
-- プラグインを足した・エンジンを上げた・Binding Classes を変えたときは、コンソールで `molt.GenBindings` を流す。C++ のビルドは要らない。`ue.rs` が変わった直後の 1 回だけ、cargo に 1〜2 分かかる
+- プラグインを足した・エンジンを上げた・Molt を上げた・Binding Classes を変えたときは、コンソールで `molt.GenBindings` を流す。C++ のビルドは要らない。`ue.rs` が変わった直後の 1 回だけ、cargo に 1〜2 分かかる
 - `molt.GenBindings` が書くのは、流したときに読み込まれているモジュールのクラス。エディタで開いた画面や有効にした機能でモジュールが増えていると、流すたびに `ue.rs` のクラスが少し増えることがある(プラットフォームの設定やエンジンのテスト用のクラスなど)。増えた分は動きに害が無いが、版管理の差分になる。要る型が増えていなければ、`ue.rs` と `ue_skipped.txt` を元に戻してよい
 - `ue_project` が無かった版で作ったワークスペースは、`game/Cargo.toml` の `[dependencies]` に `ue_project = { path = "../ue_project" }` を足す
 - Rust だけが使う、エディタで作った構造体・enum は、どのアセットからも参照されないとパッケージに入らない(確かめていない)。そのフォルダーを「常にクックするフォルダー」に入れる
@@ -736,7 +736,7 @@ if target.implements("/Game/BPI_Usable") {
 - インターフェースの関数と同じ名前の fns が、その実装になる(Interact は `interact`、CanUse は `can_use`)。引数は入力と同じ並び・同じ型で書き、出力は戻り値に書く
 - 書かなかった関数は、呼ばれても何もせず、出力は 0 の値になる(BP で実装しなかったときと同じ)
 - 出力が 2 つ以上の関数と、参照渡しの入力がある関数は、fns では実装にならない。引数の型や数が違う fns も同じ。LogMolt に `cannot implement ...` か `different parameters` が出て、その関数は書かなかった扱いになる
-- fns の名前は UE の綴りに直して比べる(`can_use` → CanUse)。空白や記号が入った名前の関数は実装できない
+- fns の名前は UE の綴りに直して比べる(`can_use` → CanUse)。同じ綴りが無ければ、空白・`_`・大文字小文字だけが違う BP の関数を実装する(BP で「Can Use」と付けた関数も `can_use`)。ほかの記号が入った名前の関数は実装できない
 - Rust から呼ぶのは、`bp_fn!` にインターフェースのパスを書く形。相手が実装していなければ何もせず、`None` か `false`。出力が 2 つ以上なら組で受ける(`-> (i32, bool)`)
 - 実装しているかは `obj.implements("パス")`(BP の Does Implement Interface)
 - パスが引けない・インターフェースでないときは、LogMolt に `implements ... cannot be used` が出て、そのインターフェースだけ付かない。文字で書いたパスなので、ほかから参照されていない BP のインターフェースはパッケージに入らない(Additional Asset Directories to Cook に入れる)
@@ -1266,7 +1266,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | 配列の変数の初期値 | BP で入れてある項目を `vec![...]` で書く(数・bool・文字・ソフト参照・`ue.rs` に出ている構造体の配列)。ほかの型の配列は空で始まり、BP の値をコメントで残す |
 | ファイルの頭 | 親・インターフェース・コンポーネント・入力のノード・Timeline の一覧、書けた関数の数(`written by machine: 7 of 7 functions`)、`cargo check` の結果 |
 
-書き終えた後、出力はその場で `cargo check` に掛かる。通らなかった関数だけが `todo!()` に戻り、コンパイラの 1 行が理由として残る。頭の行が `cargo check: passed` なら、そのファイルはそのままコンパイルが通る。初回は molt のコンパイルで 1 分ほど、2 回目からは数秒。`molt.BpToRust <パス> -nocheck`(コマンドレットは `-NoCheck`)で省ける
+書き終えた後、出力はその場で `cargo check` に掛かる。通らなかった関数だけが `todo!()` に戻り、コンパイラの 1 行とその行の文字が理由として残る。機械が書いた本体も、コメント(`what the machine wrote`)で残るので、その 1 行を直して戻せる。頭の行が `cargo check: passed` なら、そのファイルはそのままコンパイルが通る。初回は molt のコンパイルで 1 分ほど、2 回目からは数秒。`molt.BpToRust <パス> -nocheck`(コマンドレットは `-NoCheck`)で省ける
 
 機械が書くノード
 
@@ -1281,7 +1281,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | MultiGate(イベントグラフの物) | 通した出口の印を props に持ち、選んだ番号の `match`。StartIndex・IsRandom・Loop・Reset は BP と同じ決まり |
 | Make・Break・ピンを分けた構造体・Select・Make Array | 構造体の式・項目の読み出し・`if` か `match`・`vec![]` |
 | Format Text(書式をピンに書いてある物) | `format!` |
-| 配列の Length・Get・Contains・Find・Identical・Add・Add Unique・Insert・Set Array Elem・Append・Remove Item・Remove Index・Clear | `Vec` の操作。中身を変える物は、配列が変数のときだけ |
+| 配列の Length・Get・Contains・Find・Identical・Random Array Item・Add・Add Unique・Insert・Set Array Elem・Append・Remove Item・Remove Index・Clear | `Vec` の操作。中身を変える物は、配列が変数のときだけ |
 | 集合の Add・Add Items・Remove・Contains・Length・To Array・Clear | `Vec` の操作(集合は `Vec` で持つ)。中身を変える物は、集合が変数のときだけ |
 | マップの Add・Remove・Find・Contains・Keys・Values・Length・Clear | `HashMap` の操作。中身を変える物は、マップが変数のときだけ |
 | この BP の関数・カスタムイベント | `self.name(...)`。RPC のイベントは `rpc!(self.name(...))` |
@@ -1289,6 +1289,8 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | 親の関数の呼び出し(Parent: 関数名) | `parent_fn!(self, "親のパス", "名前", (引数))`。親が C++ のクラスで中身の無いイベント(BeginPlay など)なら、何も書かれない(呼んでも何も起きないため) |
 | 親が BP のとき | ファイルの頭に `blueprint_parent!` の行が付く。BP が BeginPlay を書いていなくて、機械が `begin_play` を足したときは、親の BP の BeginPlay を呼ぶ行も入る |
 | Set Members in Struct | 構造体を写しに取り、ピンが出ている項目だけ書き換えて、入力が読んでいた変数へ書き戻す。入力が配列の変数の項目(Get (a ref))なら、配列の中のその項目を入れ替えて、配列の変数へ書き戻す |
+| Subsystem を引くノード(Get EnhancedInputLocalPlayerSubsystem など。GameInstance・World・LocalPlayer・Engine の物) | `bp_fn!(Object::NULL, "/Script/Engine.SubsystemBlueprintLibrary", "GetLocalPlayerSubsystem", (Some(self), load::<Object>("クラスのパス")) -> Option<型>).flatten()`。UE がこのノードを展開して呼ぶ関数を、同じ引数で呼ぶ。エディタの Subsystem は書かれない |
+| 構造体のピンに書いた値(ベクトル・回転・色・トランスフォームのほか、`ue.rs` に出ている構造体) | `型 { 項目: 値, ..Default::default() }`。書いていない項目は UE の既定で、Rust の既定(0・false・空)と違う項目だけが出る |
 | Get Class Defaults | `ue_prop!(class_default(クラス) の物, "クラスのパス", "変数", 型).get()`。クラスは、ピンで選んだ物も、つないだ物(クラスを入れた変数)も書かれる |
 | Get Data Table Row | `table_row::<行の構造体>(表, 行の名前)` を読み、あれば Row Found、無ければ Row Not Found の側へ進む `if`。行が無かったときの出力は 0 の値 |
 | 非同期のノード(AI Move To・Play Montage・Async Save Game to Slot など、出口が後から鳴る物) | 元の関数を名前で呼んで仲立ちの物を作り(`bp_fn!`)、出口ごとの続きをこのクラスの関数にして `bind` し、最後に `Activate` を呼ぶ。足した関数は `fns` に並び、引数はその出口が渡す値 |
