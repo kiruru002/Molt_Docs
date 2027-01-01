@@ -1262,6 +1262,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | 送る変数と RPC | Replicated・RepNotify の変数は props の `=> replicated(条件, notify = 関数)`、Run on Server などのイベントは fns の `server`・`client`・`multicast`(Reliable でなければ `unreliable`)。Replicates を入れた Actor・コンポーネントは、クラスの行に `replicated` |
 | 状態を持つマクロ | DoOnce・FlipFlop・Gate は、マクロ 1 つにつき bool の props が 1 つ足される(`do_once_1`・`flip_flop_1`・`gate_1`)。MultiGate は 2 つ(`multi_gate_1_data`・`multi_gate_1_started`) |
 | 構造体の変数の初期値 | 0・false・空の文字と違う項目だけを書く(`IntPoint { x: 3, ..Default::default() }`)。式にできない項目(enum・物・配列など)が既定と違うときは、行末のコメントに BP の値が残る |
+| 配列の変数の初期値 | BP で入れてある項目を `vec![...]` で書く(数・bool・文字・`ue.rs` に出ている構造体の配列)。ほかの型の配列は空で始まり、BP の値をコメントで残す |
 | ファイルの頭 | 親・インターフェース・コンポーネント・入力のノード・Timeline の一覧、書けた関数の数(`written by machine: 7 of 7 functions`)、`cargo check` の結果 |
 
 書き終えた後、出力はその場で `cargo check` に掛かる。通らなかった関数だけが `todo!()` に戻り、コンパイラの 1 行が理由として残る。頭の行が `cargo check: passed` なら、そのファイルはそのままコンパイルが通る。初回は molt のコンパイルで 1 分ほど、2 回目からは数秒。`molt.BpToRust <パス> -nocheck`(コマンドレットは `-NoCheck`)で省ける
@@ -1286,7 +1287,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | ほかの BP の関数 | `bp_fn!` |
 | 親の関数の呼び出し(Parent: 関数名) | `parent_fn!(self, "親のパス", "名前", (引数))`。親が C++ のクラスで中身の無いイベント(BeginPlay など)なら、何も書かれない(呼んでも何も起きないため) |
 | 親が BP のとき | ファイルの頭に `blueprint_parent!` の行が付く。BP が BeginPlay を書いていなくて、機械が `begin_play` を足したときは、親の BP の BeginPlay を呼ぶ行も入る |
-| Set Members in Struct | 構造体を写しに取り、ピンが出ている項目だけ書き換えて、入力が読んでいた変数へ書き戻す |
+| Set Members in Struct | 構造体を写しに取り、ピンが出ている項目だけ書き換えて、入力が読んでいた変数へ書き戻す。入力が配列の変数の項目(Get (a ref))なら、配列の中のその項目を入れ替えて、配列の変数へ書き戻す |
 | Get Class Defaults | `ue_prop!(class_default(クラス) の物, "クラスのパス", "変数", 型).get()`。クラスは、ピンで選んだ物も、つないだ物(クラスを入れた変数)も書かれる |
 | Get Data Table Row | `table_row::<行の構造体>(表, 行の名前)` を読み、あれば Row Found、無ければ Row Not Found の側へ進む `if`。行が無かったときの出力は 0 の値 |
 | 非同期のノード(AI Move To・Play Montage・Async Save Game to Slot など、出口が後から鳴る物) | 元の関数を名前で呼んで仲立ちの物を作り(`bp_fn!`)、出口ごとの続きをこのクラスの関数にして `bind` し、最後に `Activate` を呼ぶ。足した関数は `fns` に並び、引数はその出口が渡す値 |
@@ -1314,7 +1315,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 - 関数のグラフの中の MultiGate(BP は関数を抜けると通した出口を忘れる)、Sequence の出口・輪の中・switch の中から、その外へ実行線を戻して作った輪(BP は Sequence の残りの出口を、戻った回数だけ後で実行する。Rust の `continue` と回数が合わない)
 - 戻り値のある関数の中の待ち、Rust のクラスを親にした BP の、親の関数の呼び出し
 - 書式をつないで渡す Format Text、Size to Fit を入れた Set Array Elem
-- 配列の要素を渡した Set Members in Struct(BP は要素そのものを書き換える)、変換している BP 自身のデフォルトを読む Get Class Defaults(Rust にした後は props の初期値を書く)
+- 変数でない配列(関数の戻り値など)の項目を渡した Set Members in Struct(BP は項目そのものを書き換える)、変換している BP 自身のデフォルトを読む Get Class Defaults(Rust にした後は props の初期値を書く)
 - 行の構造体に Rust の型が無い Get Data Table Row(表をつないで渡し、出力をどこにもつないでいない形など)
 - 非同期のノードの出口の続きが、そのノードより前の手順の出力を読む形(続きは別の関数になる。変数に入れておけば読める)。アセットの並びを読む Async Load Assets
 - 入力のノード(キー・入力アクション)。入口として書かれず、ファイルの頭に `// input:` で並ぶ。tick の中で `key_pressed` を聞くか、入力は UE の側に残してそこから fns を呼ぶ
