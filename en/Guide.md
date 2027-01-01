@@ -618,6 +618,7 @@ Entry points for creating and finding
 | `new_object::<T>(owner)` / `new_object_of::<T>(owner, class)` | Creates an instance of a class based on Object. The class is passed the same way as for `spawn_class`. It is destroyed together with its owner. Actor classes are not created and give None (`new_object failed ...`). Place Actors with `spawn` or `spawn_class` |
 | `load::<T>("path")` / `exists("path")` | Loads (None and one Error line if missing) / checks existence only, without loading |
 | `class_of::<T>()` | The `uclass!` class itself. Pass it to functions that take TSubclassOf |
+| `class_default(class)` | The class default object (what Get Class Defaults reads in a Blueprint). The class is the value of `load`, `class_of`, or a variable that holds a class. Read its variables with `ue_prop!`. It is meant for reading: writing here changes the initial value of everything made afterwards |
 
 `ctx` decides which world is used. Your own (`*self`) is fine. If it cannot be created, None is returned and the reason appears in LogMolt.
 
@@ -1250,6 +1251,7 @@ What the output holds
 | Timelines | The keys of the tracks become `const`s, the current time becomes props, and the functions `name_play(forward, restart)`, `name_stop()`, `name_update(time)` and `name_finished()` are made |
 | Replicated variables and RPCs | Replicated and RepNotify variables become `=> replicated(condition, notify = function)` on the props; events set to Run on Server and the like become `server`, `client` or `multicast` fns (`unreliable` unless Reliable is on). An Actor or component with Replicates on gets `replicated` on the class line |
 | Macros that keep state | DoOnce, FlipFlop and Gate each add one bool prop per macro (`do_once_1`, `flip_flop_1`, `gate_1`). MultiGate adds two (`multi_gate_1_data`, `multi_gate_1_started`) |
+| Initial value of a struct variable | Only the members that differ from 0, false and the empty string are written (`IntPoint { x: 3, ..Default::default() }`). When a member that cannot be written as an expression (enum, object, array and so on) differs from its default, the Blueprint's value stays in the comment at the end of the line |
 | The head of the file | The parent, interfaces, components, input nodes and timelines, the number of functions written (`written by machine: 7 of 7 functions`), and the result of `cargo check` |
 
 After writing, the output is run through `cargo check` on the spot. Only the functions that did not pass go back to `todo!()`, with the compiler's line as the reason. When the head says `cargo check: passed`, the file compiles as it is. The first run takes about a minute to compile molt; later runs take a few seconds. `molt.BpToRust <path> -nocheck` (`-NoCheck` for the commandlet) skips it.
@@ -1274,6 +1276,8 @@ Nodes the machine writes
 | Functions of another Blueprint | `bp_fn!` |
 | A call to the parent's function (Parent: Name) | `parent_fn!(self, "parent path", "Name", (arguments))`. When the parent is a C++ class and the event has no body (BeginPlay and so on), nothing is written (the call does nothing) |
 | When the parent is a Blueprint | A `blueprint_parent!` line is put at the head of the file. When the Blueprint has no BeginPlay and the tool adds `begin_play`, a line that calls the parent Blueprint's BeginPlay is added too |
+| Set Members in Struct | Takes a copy of the struct, changes only the members whose pins are shown, and writes it back to the variable the input was reading |
+| Get Class Defaults | `ue_prop!(the object of class_default(class), "class path", "Variable", Type).get()`. Both a class picked on the pin and a wired class (a variable that holds a class) are written |
 | Disabled nodes | The execution wire passes straight through (the same as the Blueprint compiler). Disabled events (the faded BeginPlay and Tick that UE puts in a new Blueprint) are not written as functions |
 | Call, Bind, Unbind and Unbind All of an event dispatcher | `self.name(...)`, `obj.bind("Name", self, "rust_fn")`, `obj.unbind(...)`, `obj.unbind_all("Name")` |
 | Call of an event dispatcher of another Blueprint | `call_event!(obj, "class path", "Name", (arguments))` |
@@ -1294,6 +1298,7 @@ What is not written (the function becomes `todo!()`)
 - A Timeline that loops or plays by itself, vector, color and event tracks, and Set New Time.
 - MultiGate inside a function graph (a Blueprint forgets which outputs ran when the function returns), and a loop made by wiring execution back to an earlier step.
 - A wait inside a function that returns a value, and a call to the parent's function in a Blueprint whose parent is a Rust class.
+- Set Members in Struct given an item of an array (a Blueprint changes the item in place), and Get Class Defaults that reads the defaults of the Blueprint being converted (after the move to Rust, write the initial value of the prop).
 - Format Text with a wired format, and Set Array Elem with Size to Fit on.
 - Input nodes (keys and input actions). They are not written as entries and are listed at the head of the file as `// input:`. Ask `key_pressed` in tick, or keep the input on the UE side and call a fn from there.
 - Functions that are not in `ue.rs` (the reason is in `molt/ue_skipped.txt`).
@@ -1333,7 +1338,7 @@ How to read the steps of a function that became `todo!()`
 
 For the door Blueprint of the engine template (component tree, construction script, Timeline, overlap events, Add Component), all 7 functions were written. The output was put into a game without any hand edits and run side by side with the original: the meshes it builds are placed the same, the open and closed positions are the same, and so are the panel positions when the door is set to two panels.
 
-A Blueprint that gathers replicated variables, RPCs, DoOnce, FlipFlop, Gate, Format Text, map, set, array, a loop with Break, Set Timer by Event, Construct Object, Spawn and Construct from a class variable, Expose on Spawn, Bind, Call, Unbind and Unbind All on an event dispatcher of another Blueprint, calls to interface functions, timer handles (set, ask, clear by handle), and MultiGate (with Reset) had all 29 of its functions written. Calling the same events in the same order on the original and on the output left every variable with the same value. A child Blueprint that overrides a function of its parent Blueprint and calls the parent with a Parent node also returned the same values after it was written. This was run on one machine; behaviour across the network has not been looked at.
+A Blueprint that gathers replicated variables, RPCs, DoOnce, FlipFlop, Gate, Format Text, map, set, array, a loop with Break, Set Timer by Event, Construct Object, Spawn and Construct from a class variable, Expose on Spawn, Bind, Call, Unbind and Unbind All on an event dispatcher of another Blueprint, calls to interface functions, timer handles (set, ask, clear by handle), and MultiGate (with Reset), Set Members in Struct and Get Class Defaults had all 31 of its functions written. Calling the same events in the same order on the original and on the output left every variable with the same value. A child Blueprint that overrides a function of its parent Blueprint and calls the parent with a Parent node also returned the same values after it was written. This was run on one machine; behaviour across the network has not been looked at.
 
 To move step by step without deleting the Blueprint, make the Rust class, change the Blueprint's parent to it, then move the functions to Rust one at a time and delete them from the Blueprint graph. The Blueprint stays as a shell that holds the Details panel values and the references from other assets.
 
