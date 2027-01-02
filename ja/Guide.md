@@ -1273,7 +1273,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | 状態を持つマクロ | DoOnce・FlipFlop・Gate は、マクロ 1 つにつき bool の props が 1 つ足される(`do_once_1`・`flip_flop_1`・`gate_1`)。MultiGate は 2 つ(`multi_gate_1_data`・`multi_gate_1_started`) |
 | 親から受け継いだ値 | この BP がクラスのデフォルトで変えている親のプロパティ(親の BP の変数と、詳細パネルで変えられる C++ のプロパティ)は、`defaults { ... }` に UE の文字の形で並ぶ |
 | インターフェースの BP | クラスにならず、使い方(`implements` の行と `bp_fn!` での呼び方)のコメントだけのファイルになる。インターフェースは BP のまま残す |
-| 構造体の変数の初期値 | UE の既定値と違う項目だけを書く(`IntPoint { x: 3, ..Default::default() }`)。アセット・クラスを指す項目がある値(データテーブルの行のハンドルなど)は、`defaults { ... }` に UE の文字の形で書かれる。式にできない項目(enum・物・配列など)が既定と違うときは、行末のコメントに BP の値が残る |
+| 構造体の変数の初期値 | UE の既定値と違う項目だけを書く(`IntPoint { x: 3, ..Default::default() }`)。アセット・クラスを指す項目がある値(データテーブルの行のハンドルなど)と、項目が `ue.rs` に出ていない構造体の値(SlateColor など)は、`defaults { ... }` に UE の文字の形で書かれる。式にできない項目(enum・物・配列など)が既定と違うときは、行末のコメントに BP の値が残る |
 | マップ・集合の変数の初期値 | BP で入れてある項目を `HashMap::from([...])`・`vec![...]` で書く(項目の型は配列と同じ範囲) |
 | 配列の変数の初期値 | BP で入れてある項目を `vec![...]` で書く(数・bool・文字・ソフト参照・`ue.rs` に出ている構造体の配列)。ほかの型の配列は空で始まり、BP の値をコメントで残す |
 | ファイルの頭 | 親・インターフェース・コンポーネント・入力のノード・Timeline の一覧、書けた関数の数(`written by machine: 7 of 7 functions`)、`cargo check` の結果 |
@@ -1324,7 +1324,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | Create Widget・Construct Object from Class | `create_widget_of`・`new_object_of`。Expose on Spawn の変数は、作った次の行で入れる |
 | Set Timer by Event(相手がこの BP の入力なしのイベント) | `self.set_timer("関数", 秒, 繰り返すか)`。ハンドルを使っていれば `self.set_timer_handle(...)` で、ハンドルを取るノード(Clear and Invalidate Timer by Handle・Is Timer Active by Handle など)は `KismetSystemLibrary` の関数になる |
 | 参照渡しの入力がある関数(入力のピンが変数を読んでいる物) | 返ってきた値を、その変数へ書き戻す行が続く(BP は変数そのものを書き換える) |
-| Delay・Latent の関数 | `delay(...).await`・`latent(|info| ...).await`。そこから後ろは `spawn_task(self, async move { ... })` に包まれる。if・for の中の待ちは、その if・for の文ごと包まれる。それより前の手順は、呼ばれたその場で動く |
+| Delay・Latent の関数 | `delay(...).await`・`latent(|info| ...).await`。そこから後ろは `spawn_task(self, async move { ... })` に包まれる。包まれるのは、待ちの行からその囲み(Branch・Switch・DoOnce の中)の終わりまで。待ちより前の手順は、呼ばれたその場で動く。Sequence の出口の中の待ちは、その出口の終わりまでで、次の出口は待たずに走る(BP と同じ)。for・while の中の待ちは、その文の頭から関数の終わりまでが包まれる |
 | Timeline(float・ベクトル・色・イベントのトラック、Play・Play from Start・Reverse・Reverse from End・Stop・Set New Time、ループ、自動で始まる物、長さが最後の鍵の物) | 上の表の関数。自動で始まる物は `begin_play` の頭で始める |
 | 実行線を前の手順へ戻して作った輪 | 戻ってくる先から後ろを `'wire_1: loop { ... }` で囲み、戻る線が `continue 'wire_1;`、道の終わりが `break 'wire_1;` になる |
 | 畳んだグラフ・ほかのマクロ | 中身をその場に展開する |
@@ -1339,7 +1339,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 - 変数でない配列(関数の戻り値など)の項目を渡した Set Members in Struct(BP は項目そのものを書き換える)、変換している BP 自身のデフォルトを読む Get Class Defaults(Rust にした後は props の初期値を書く)
 - 行の構造体に Rust の型が無い Get Data Table Row(表をつないで渡し、出力をどこにもつないでいない形など)
 - 非同期のノードの出口の続きが、そのノードより前の手順の出力を読む形(続きは別の関数になる。変数に入れておけば読める)
-- ほかのイベントの出力を読む形(入力のノードの値を、別のイベントの手順から読むなど)、参照渡しの関数の入力へ書き込む形(Rust の fn は呼んだ側の変数を書き換えられない)、AI Move To の Movement Result を読む形(型が運べない)
+- 参照渡しの関数の入力へ書き込む形(Rust の fn は呼んだ側の変数を書き換えられない)、非同期のノードの出口の値のうち `ue.rs` に出ていない enum を読む形(AI Move To の Movement Result。読んでいなければ書かれる)、Enhanced Input のアクションの値を読むノード
 - 入力のノード(キー・入力アクション)。入口として書かれず、ファイルの頭に `// input:` で並ぶ。tick の中で `key_pressed` を聞くか、入力は UE の側に残してそこから fns を呼ぶ
 - `ue.rs` に出ていない関数(理由は `molt/ue_skipped.txt`)
 
@@ -1356,6 +1356,7 @@ BP と形が変わる所
 | クラスやアセットを指す変数の初期値 | props の行には書けないので、`defaults { ... }` に UE の文字の形で書かれる(props の行は None のまま) |
 | Create Widget | Owning Player のピンは使わず、自分を渡す |
 | 集合(Set) | `Vec` で持つ。並びは足した順 |
+| ほかのイベントの出力を読む所 | BP は、そのイベントが前に鳴ったときの値を読む。Rust では props(`last_<イベント>_<ピン>`)に置き、鳴ったイベントの頭で写す |
 | マップ(Map) | `HashMap` で持つ。並びは入れた順にならない(Keys・Values・ForEach の順が BP と違う) |
 | Rust に運べない型の入力を持つイベント・関数 | その入力を省いた fn になり、メモが残る。中身でその入力を読んでいる関数は書かれない |
 | 親が Rust の親にできないクラス(エディタ専用のクラスなど)の BP | ファイルの頭に、BP のまま残す旨が出る |
@@ -1386,13 +1387,13 @@ BP を消さずに進めるときは、Rust のクラスを作って BP の親�
 
 書き直した Rust が元の BP と同じ結果になるかを、動かして比べる
 
-- PIE 中に `molt.BpCompare /Game/Folder/BP_Name RustTypeName`。BP と Rust のクラスを 1 つずつ置き、同じイベントを同じ順に呼び、BP の変数と同じ名前の props を比べる。結果はログの 1 行と `Saved/Molt/BpCompare.json`
+- PIE 中に `molt.BpCompare /Game/Folder/BP_Name RustTypeName`。BP と Rust のクラスを 1 つずつ用意し(Actor は置く。コンポーネントは空の Actor に付ける。ウィジェットは作って画面に足す。ほかの UObject は作るだけ)、同じイベントを同じ順に呼び、BP の変数と同じ名前の props を比べる。結果はログの 1 行と `Saved/Molt/BpCompare.json`
 - 呼ぶのは、BP に書いたイベントと関数のうち、入力の無い物を名前の順に全部。後ろに名前を並べると、その順にそれだけを呼ぶ。入力のある物は `TakeHit(5)`・`MoveTo((X=1,Y=2,Z=0),true)` のように値を付けて書く(空白は入れない。値は詳細パネルのコピーと同じ書き方)。同じ値が BP と Rust の両方に渡る。戻り値と出力も比べ、違えば `(returned)` という名前で出る。数を書くと、呼んだ後に待つ秒数(既定は 1。Delay やタイマーの続きを待つ)
-- 結果は待ってから書かれる。打った時点で `result` が `running` になり、終わりで `same`・`same_but_incomplete`・`different`・`destroyed` に変わる。比べずに断ったとき(ゲームが動いていない・見つからない・Actor でない・置けない)は、すぐ `refused` と理由(`why`)が書かれる。`seq` は打つたびに進む(エディタを開いている間の通し番号)
+- 結果は待ってから書かれる。打った時点で `result` が `running` になり、終わりで `same`・`same_but_incomplete`・`different`・`destroyed` に変わる。比べずに断ったとき(ゲームが動いていない・見つからない・2 つの種類が違う・抽象クラス・AnimInstance のように決まった物の中でしか作れないクラス)は、すぐ `refused` と理由(`why`)が書かれる。`seq` は打つたびに進む(エディタを開いている間の通し番号)
 - 呼ぶたびに比べるので、最初に違いが出たイベントと変数が `first_difference` に入る。ログは `same`・`same as far as compared, but not everything was compared`(呼べなかったイベントか Rust に無い変数がある)・`different ... first after <イベント>: <変数>` のどれか
 - 名前は、大文字小文字・空白・`_` を無視して合わせる(`Split Door` と `split_door`)。Rust のクラスが BP を親にしている(`blueprint_parent!`)ときは、親の BP の変数も比べる。物を指す変数は、同じ種類の物を指しているかだけを見る。小数は型の幅の差を許す
 - マップと集合は、並びを無視して比べる。名前を並べないとき、BP が中身を書いていないインターフェースの関数(Rust に無い物)は数えない
-- 比べられるのは Actor だけ。2 つは離して置くので、場所に頼る処理はその分だけ違って出る。遊び手の入力・ほかの物から呼ばれて進む処理は、この道具では動かない。物を引数に取る関数は呼べない(値を文字で書けない)
+- 2 つは離して置くので、場所に頼る処理はその分だけ違って出る。乱数を引く処理も違って出る。ウィジェットは、Rust のクラスにデザイナーの木が無いので、部品を読む処理が違って出る。StateTree のタスクや通知のように、エンジンが呼ぶイベントしか持たない物は、初期値だけを比べる。遊び手の入力・ほかの物から呼ばれて進む処理は、この道具では動かない。物を引数に取る関数は呼べない(値を文字で書けない)
 
 ### 設定
 
