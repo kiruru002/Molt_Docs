@@ -1,4 +1,4 @@
-# Molt Guide
+﻿# Molt Guide
 
 Version: 0.4.1 (UE 5.9, Win64, Wasmtime 51.0.0, wabt 1.0.38)
 
@@ -497,9 +497,14 @@ For a writing example, see [Your first class](#your-first-class).
 - Within one class, you cannot write props or fns that become the same name in UE (`set_speed` and `set__speed`, `tick` and `Tick`. UE names are case-insensitive).
 - A wasm that hits either of the two cases above is not loaded, and the previous version keeps running. LogMolt shows `shape could not be read: ...` with the overlapping names.
 - props are written as `name: type = initial value;`. Read with `self.name().get()`, write with `self.name().set(v)`. They are real UE properties: they can be edited in the Details panel, are visible from BP, and are saved in levels, assets, and saves. In the BP right-click menu, dragging from a pin of that class offers Get and Set under Variables > Molt (other BPs can read and write them too). In a BP whose parent is a Rust class, they also appear in the variable list via My Blueprint's gear > Show Inherited Variables. If you remove a prop that a BP uses, that BP stops with a compile error "property ... could not be found".
-- Initial values can also be structs, arrays, and maps. Handle props cannot have one and always start as none (None).
+- Initial values can also be structs, arrays, and maps. Handle props cannot have one on the props line (None). An initial value that points at a class or an asset goes in `defaults`, below.
 - While a handle is stored in a prop, the object it points to is not removed by GC.
 - A prop with the same name as a parent class prop is not created, and LogMolt shows `hides a property of the parent class`.
+- Class defaults of properties inherited from the parent are changed with `defaults { "Name" = "value"; }`, written after the class line (after `implements`). It is what changing a parent value in the Class Defaults of a Blueprint does. The class's own props can be written by name too (`"icon" = "/Game/UI/T_Icon.T_Icon"`). `defaults { "InitialLifeSpan" = "5.0"; "bCanBeDamaged" = "False"; }`
+  - The name is the UE property name (`InitialLifeSpan`, `DefaultPawnClass`; for a variable of a parent Blueprint, the name shown in the Blueprint). The value is UE text: what Copy gives on a value in the Details panel. Classes and assets are written as Copy Reference gives them
+  - Placed instances start with that value. Values changed per instance are kept. Values that are read before BeginPlay, such as `DefaultPawnClass` of a GameMode, also go here
+  - A line with an unknown name or a value UE cannot read is skipped, with `defaults: ...` in LogMolt. Properties that point at a component, and values inside a component (MaxWalkSpeed of CharacterMovement), cannot be written here: set them in `begin_play`
+  - Class and asset values are loaded when Molt builds the class (at startup, and on every swap that changes the shape). Changing `defaults` is a swap that changes the shape
 - fns are written as `name(arg: type, ...) -> return type;`. The return value is one value, or a tuple of 2 to 4 (`-> (bool, Vec3)`). Seen from UE, a tuple is a function with output pins in the same order (the same shape as the outputs of a Blueprint function. They are named Out1, Out2 and so on, or after the outputs of the function when the fn implements an interface function or overrides a parent's). Arguments returned by reference and arguments of an `options_enum!` type cannot be written. Arguments total up to 32 slots (`Vec3` and `Rot` take 3, `Color` takes 4, others take 1).
 
 fns written with the names and shapes below are called from UE events. Others become functions that UE can call (BP nodes, timers, delegates). They appear in the BP right-click menu and are added or removed as soon as you save. A fn with the same name as a function of the UE parent class is called from that parent function's entry.
@@ -514,6 +519,7 @@ fns written with the names and shapes below are called from UE events. Others be
 - If the name or shape differs from the table, it becomes a plain function and is not called by events (no error is shown).
 - `begin_play` and the others are received by overriding the parent's BP events (ReceiveBeginPlay, ...). BP events not in the table can also be received by a fn named in snake case after the UE name (`receive_actor_begin_overlap(other: Option<Actor>)`). Add a `BlueprintImplementableEvent` to your own C++ class and Rust can receive it too.
 - Only a class that has `tick` ticks.
+- A fn with the same name as a UE parent class function takes the arguments in the same order. The types may be any type Rust can receive them as (a byte as `i32`, Name and Text as `String`, a class as `Option<Object>`). Leave out arguments whose type cannot cross to Rust
 - A fn with the same name as a UE parent class function (same when spelled in UE form) but a different shape is not made a UE-callable function, and LogMolt shows `has the same name as the UE function ... Rename it`.
 
 ### Inheritance
@@ -574,6 +580,7 @@ bp_fn!(self, "/Game/Enemies/BP_EnemyBase", "Flash", ());                        
   - If the object is gone, the function does not exist, or the number of arguments does not match, it is not called and you get `None` or `false`. LogMolt shows the reason.
   - Only the number of arguments and return values is checked. If the types differ but the counts match, the call goes through and the values are garbled. Match the BP function's types.
   - Pass strings as `String`.
+  - A function whose return value or output cannot cross to Rust can be called too. That value is dropped (do not write it after `->`). This reaches C++ functions that are not in `ue.rs` (PlayAnimation of `UserWidget`) by class path and name.
 
 ### Calling UE functions
 
@@ -591,6 +598,8 @@ ue_prop!(player, "/Script/Engine.PlayerController", "bShowMouseCursor", bool).se
 - A C++ function that BP can override (BlueprintNativeEvent) runs the BP or Rust override of the object it is called on (the same as when UE calls it from C++).
 - Functions that take interfaces or delegates as arguments are not generated. The reason is in `Molt/molt/ue_skipped.txt`.
 - Soft reference (TSoftObjectPtr, TSoftClassPtr) arguments, return values and variables cross as the path they point to. Load with `load` (at once) or `load_async(path).await` (in the background).
+- `Default::default()` of a struct in `ue.rs` is the value UE gives a freshly made struct (`Transform` has scale 1, `time` of `HitResult` is 1). `Vec3`, `Rot` and `Color` are 0.
+- Functions that take a random stream (`RandomStream`) also return the advanced stream (`let (value, stream) = KismetMathLibrary::random_float_from_stream(&stream);`). Pass the returned one to the next call. Otherwise the same number keeps coming out.
 - Whether a function can be called depends on whether it is visible to UE reflection, not on whether it uses templates. UFUNCTIONs and functions made in BP are visible, and TArray, TSet, and TMap arguments are passed as the types in the type mapping table in [Event and data flow](#event-and-data-flow). BP functions called with `bp_fn!` follow the same rule.
 - C++ functions that are not UFUNCTIONs cannot be called. Mark them UFUNCTION(BlueprintCallable), or wrap them in a [dedicated entry](#calling-c-functions-directly). Dedicated entries cannot carry arrays or maps.
 - Functions whose TMap key is a struct (`FVector`, `FGameplayTag`, and so on) are not generated. BP functions that use a struct as a Map key cannot be called with `bp_fn!` either.
@@ -729,7 +738,7 @@ if target.implements("/Game/BPI_Usable") {
 ```
 
 - Writing `implements { "path"; }` after the class line makes the class implement that interface. The path is a Blueprint interface (`/Game/BPI_Usable`) or a C++ one (`/Script/Module.Name`), and several can be listed. Does Implement Interface in a Blueprint becomes true, and calls from Message nodes and from interface-typed pins arrive.
-- A fn with the name of an interface function is its implementation (Interact is `interact`, CanUse is `can_use`). Write the arguments in the same order and types as the inputs, and the output as the return value (for 2 to 4 outputs, a tuple in the same order: `-> (i32, bool)`).
+- A fn with the name of an interface function is its implementation (Interact is `interact`, CanUse is `can_use`). Write the arguments in the same order as the inputs, and the output as the return value. The types may be any type Rust can receive them as (a Blueprint byte as `i32`, Name and Text as `String`, a class as `Option<Object>`). Leave out inputs whose type cannot cross to Rust (for 2 to 4 outputs, a tuple in the same order: `-> (i32, bool)`).
 - A function that is not written does nothing when called, and its outputs are zero values (the same as leaving it unimplemented in a Blueprint).
 - A function with five or more outputs, or with a by-reference input, cannot be implemented by a fn. The same goes for a fn whose argument types or count differ. LogMolt shows `cannot implement ...` or `different parameters`, and the function is treated as not written.
 - The fn name is turned into the UE spelling to compare (`can_use` → CanUse). When no function has that spelling, a Blueprint function whose name differs only by spaces, `_` and case is implemented (a function named "Can Use" in the Blueprint is `can_use` too). A function whose name has other symbols cannot be implemented.
@@ -1258,7 +1267,10 @@ What the output holds
 | Timelines | The keys of the tracks become `const`s, the current time becomes props, and the functions `name_play(forward, restart)`, `name_stop()`, `name_set_new_time(time)`, `name_update(time)` and `name_finished()` are made. With event tracks there is also `name_events(old, new, forward)` and a function for each track. A track value read after Finished or after an event track also becomes a prop (the value of the last Update, as in the Blueprint). It moves with `play_timeline` |
 | Replicated variables and RPCs | Replicated and RepNotify variables become `=> replicated(condition, notify = function)` on the props; events set to Run on Server and the like become `server`, `client` or `multicast` fns (`unreliable` unless Reliable is on). An Actor or component with Replicates on gets `replicated` on the class line |
 | Macros that keep state | DoOnce, FlipFlop and Gate each add one bool prop per macro (`do_once_1`, `flip_flop_1`, `gate_1`). MultiGate adds two (`multi_gate_1_data`, `multi_gate_1_started`) |
-| Initial value of a struct variable | Only the members that differ from 0, false and the empty string are written (`IntPoint { x: 3, ..Default::default() }`). When a member that cannot be written as an expression (enum, object, array and so on) differs from its default, the Blueprint's value stays in the comment at the end of the line |
+| Inherited values | Parent properties whose class default this Blueprint changed (variables of a parent Blueprint, and C++ properties that can be edited in the Details panel) are listed in `defaults { ... }` as UE text |
+| An interface Blueprint | Does not become a class. The file holds only comments on how to use it (the `implements` line, and calling it with `bp_fn!`). Keep the interface as a Blueprint |
+| Initial value of a struct variable | Only the members that differ from the UE default are written (`IntPoint { x: 3, ..Default::default() }`). A value with a member that points at an asset or a class (a data table row handle) is written in `defaults { ... }` as UE text. When a member that cannot be written as an expression (enum, object, array and so on) differs from its default, the Blueprint's value stays in the comment at the end of the line |
+| Initial value of a map or set variable | The items set in the Blueprint are written as `HashMap::from([...])` or `vec![...]` (item types as for arrays) |
 | Initial value of an array variable | The items set in the Blueprint are written as `vec![...]` (arrays of numbers, bool, strings, soft references and structs that are in `ue.rs`). Arrays of other types start empty, with the Blueprint value left in a comment |
 | The head of the file | The parent, interfaces, components, input nodes and timelines, the number of functions written (`written by machine: 7 of 7 functions`), and the result of `cargo check` |
 
@@ -1280,6 +1292,11 @@ Nodes the machine writes
 | Array Length, Get, Contains, Find, Identical, Random Array Item, Add, Add Unique, Insert, Set Array Elem, Append, Remove Item, Remove Index, Clear | `Vec` operations. Nodes that change the array only when it is a variable |
 | Set Add, Add Items, Remove, Contains, Length, To Array, Clear | `Vec` operations (a set is held as a `Vec`). Nodes that change the set only when it is a variable |
 | Map Add, Remove, Find, Contains, Keys, Values, Length, Clear | `HashMap` operations. Nodes that change the map only when it is a variable |
+| `++`, `--` (Increment Int and the like), Set (by ref), Assign inside a macro | One line on the variable (`self.n().set(i32::wrapping_add(self.n().get(), 1));`). A local variable inside a macro is a prop in the event graph (`macro_local_1`) and a `let mut` at the top of the function in a function graph (as a Blueprint keeps them) |
+| To Text (integer, float, string, name) | `KismetTextLibrary::conv_int_to_text`, `conv_double_to_text` (digits and grouping are the defaults of the Blueprint node), `String::from` |
+| Vector × number, a number wired into a vector pin | `(v * n)`, `Vec3::new(n, n, n)` |
+| A pure node that reads a random stream | `{ let pure_out = ...; self.seed().set(pure_out.1); pure_out.0 }`. The advanced stream is written back to the variable before the value is returned |
+| A C++ function that is not in `ue.rs` (when its outputs and return value that cannot cross are not wired anywhere) | `bp_fn!` with the class path and the name |
 | Functions and custom events of this Blueprint | `self.name(...)`. RPC events are `rpc!(self.name(...))` |
 | Functions of another Blueprint | `bp_fn!` |
 | A call to the parent's function (Parent: Name) | `parent_fn!(self, "parent path", "Name", (arguments))`. When the parent is a C++ class and the event has no body (BeginPlay and so on), nothing is written (the call does nothing) |
@@ -1303,7 +1320,7 @@ Nodes the machine writes
 | Create Widget, Construct Object from Class | `create_widget_of`, `new_object_of`. Expose on Spawn variables are set on the line after it is made |
 | Set Timer by Event (the event is one of this Blueprint with no inputs) | `self.set_timer("function", seconds, looping)`. When the handle is used it becomes `self.set_timer_handle(...)`, and nodes that take the handle (Clear and Invalidate Timer by Handle, Is Timer Active by Handle and so on) become the `KismetSystemLibrary` functions |
 | A function with a by-reference input (when the input pin reads a variable) | A line follows that writes the returned value back to that variable (a Blueprint changes the variable itself) |
-| Delay, Latent functions | `delay(...).await`, `latent(|info| ...).await`. Everything after it is wrapped in `spawn_task(self, async move { ... })` |
+| Delay, Latent functions | `delay(...).await`, `latent(|info| ...).await`. Everything after it is wrapped in `spawn_task(self, async move { ... })`. A wait inside an if or a for wraps that whole if or for. The steps before it run at once, when the function is called |
 | Timeline (float, vector, color and event tracks; Play, Play from Start, Reverse, Reverse from End, Stop, Set New Time; looping; auto play; length set to the last keyframe) | The functions in the table above. One that plays by itself is started at the top of `begin_play` |
 | A loop made by wiring execution back to an earlier step | Everything from the step the wire comes back to is wrapped in `'wire_1: loop { ... }`. The wire back becomes `continue 'wire_1;` and the end of a path becomes `break 'wire_1;` |
 | Collapsed graphs, other macros | Expanded in place |
@@ -1317,6 +1334,7 @@ What is not written (the function becomes `todo!()`)
 - Set Members in Struct given an item of an array that is not a variable, such as a return value (a Blueprint changes the item in place), and Get Class Defaults that reads the defaults of the Blueprint being converted (after the move to Rust, write the initial value of the prop).
 - Get Data Table Row whose row struct has no Rust type (for example a wired table whose output is not connected to anything).
 - What follows an output of an async node when it reads an output of a step before that node (what follows becomes a separate function; put the value in a variable and it can be read).
+- Reading an output of another event (the value of an input node read from the steps of a different event), writing to a by-reference input of a function (a Rust fn cannot change the caller's variable), reading Movement Result of AI Move To (the type cannot cross)
 - Format Text with a wired format, and Set Array Elem with Size to Fit on.
 - Input nodes (keys and input actions). They are not written as entries and are listed at the head of the file as `// input:`. Ask `key_pressed` in tick, or keep the input on the UE side and call a fn from there.
 - Functions that are not in `ue.rs` (the reason is in `molt/ue_skipped.txt`).
@@ -1331,9 +1349,12 @@ Where the shape differs from the Blueprint
 | Format Text | Numbers come out the Rust way. A Blueprint writes 1000 as "1,000" |
 | Set Timer by Event | Setting two timers on the same event: a Blueprint runs both when the handles go to different places. The Rust keeps only the later one (one timer per function) |
 | A function with five or more outputs, or an output whose type is not in `ue.rs` | It is written with no return value, and the Blueprint's outputs stay as a comment. For an override of a parent's function or an interface function, the fn name gets `_impl` at the end and calls by that name do not reach it (a tuple of a Rust fn has up to 4 values) |
-| Defaults of variables that hold a class or an asset | They cannot be written on the props line, so they become lines at the top of `begin_play`. A value is set only when the variable is empty at that moment. A value that was cleared on purpose on a placed instance goes back to the default |
+| Defaults of variables that hold a class or an asset | They cannot be written on the props line, so they are written in `defaults { ... }` as UE text (the props line stays None) |
 | Create Widget | The Owning Player pin is not used; the object itself is passed |
 | Set | Held as a `Vec`, in the order items were added |
+| Map | Held as a `HashMap`. The order is not the order items were added (Keys, Values and ForEach differ from the Blueprint) |
+| Events and functions with an input whose type cannot cross to Rust | The fn leaves that input out, and a note stays. A function whose body reads that input is not written |
+| A Blueprint whose parent cannot be the parent of a Rust class (an editor-only class) | The top of the file says to keep it as a Blueprint |
 | Names | When a variable and a function collide, the function gets `_fn`; when two variables collide, the later one gets `_2`; Rust keywords (`box`, `type` and the like) get a trailing `_` |
 | Something with no Rust type (a class made in Blueprint, for example) | Taken as the nearest parent that has a type; the Blueprint type stays at the end of the line |
 | Assets passed as text | Assets named in `load("path")` and in the values of `add_component_with` are not packaged unless something else references them. Add them to Additional Asset Directories to Cook in Project Settings |
@@ -1363,9 +1384,10 @@ To check by running that the rewritten Rust gives the same result as the origina
 
 - During PIE, `molt.BpCompare /Game/Folder/BP_Name RustTypeName`. It places one of each, calls the same events in the same order, and compares the Blueprint variables with the props of the same name. The result is one log line and `Saved/Molt/BpCompare.json`.
 - It calls every event and function written in the Blueprint that has no inputs, in name order. Names after the two arguments call only those, in that order. Write the ones with inputs with their values, as `TakeHit(5)` or `MoveTo((X=1,Y=2,Z=0),true)` (no spaces; values are written the way the Details panel copies them). The same values go to both the Blueprint and Rust. Return values and outputs are compared too, and show up under the name `(returned)` when they differ. A number is the seconds to wait after the calls (1 by default; it waits for what follows Delay and timers).
-- The result is written after the wait. `result` is `running` from the moment the command is given, and becomes `same`, `same_but_incomplete`, `different` or `destroyed` at the end. `seq` goes up with every run (a running number while the editor is open).
+- The result is written after the wait. `result` is `running` from the moment the command is given, and becomes `same`, `same_but_incomplete`, `different` or `destroyed` at the end. When the command refuses to compare (no game is running, not found, not an Actor, cannot be placed), `refused` and the reason (`why`) are written at once. `seq` goes up with every run (a running number while the editor is open).
 - It compares after every call, so the first event and variable that differ go into `first_difference`. The log says `same`, `same as far as compared, but not everything was compared` (an event could not be called or a variable is missing in Rust), or `different ... first after <event>: <variable>`.
 - Names are matched ignoring case, spaces and `_` (`Split Door` and `split_door`). When the Rust class has a Blueprint as its parent (`blueprint_parent!`), the variables of the parent Blueprint are compared too. For variables that point to objects, only whether they point to the same kind of object is compared. Decimals allow for the difference in width.
+- Maps and sets are compared without regard to order. When no names are listed, interface functions the Blueprint left empty (absent in Rust) are not counted.
 - Only Actors are compared. The two are placed apart, so logic that depends on location differs by that much. Player input and logic that goes on only when something else calls it are not driven by this tool. Functions that take an object as an argument cannot be called (the value cannot be written as text).
 
 ### Settings

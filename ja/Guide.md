@@ -498,9 +498,14 @@ UE の型との対応(props、fns の引数と戻り値、UE の関数の包み�
 - 1 つのクラスの中で、UE の名前にすると同じになる props・fns は書けない(`set_speed` と `set__speed`、`tick` と `Tick`。UE の名前は大文字と小文字を区別しない)
 - 上の 2 つに当たる wasm は入らず、前の版が動き続ける。LogMolt に `shape could not be read: ...` と、重なった名前が出る
 - props は `名前: 型 = 初期値;`。読むのは `self.名前().get()`、書くのは `self.名前().set(v)`。UE の本物のプロパティで、詳細パネルで編集でき、BP から見え、レベル・アセット・セーブに保存される。BP の右クリックのメニューで、そのクラスのピンから引くと Variables > Molt に Get・Set が出る(ほかの BP からも読み書きできる)。Rust のクラスを親にした BP では、My Blueprint の歯車 > Show Inherited Variables で変数の一覧にも出る。BP が使っている props を消すと、その BP は「property ... could not be found」のコンパイルエラーで止まる
-- 初期値は構造体・配列・マップも書ける。ハンドルの props は初期値を書けず、いつも無い(None)から始まる
+- 初期値は構造体・配列・マップも書ける。ハンドルの props は、props の行には初期値を書けない(None)。クラス・アセットを指す初期値は、下の `defaults` に書く
 - ハンドルの props に入れている間、相手は GC で消えない
 - 親のクラスと同じ名前の props は作られず、LogMolt に `hides a property of the parent class` が出る
+- 親から受け継いだプロパティのクラスのデフォルトは、クラスの行の次(`implements` の後)の `defaults { "名前" = "値"; }` で変える(BP のクラスのデフォルトで親の値を変えるのと同じ)。自分の props も名前で書ける(`"icon" = "/Game/UI/T_Icon.T_Icon"`)。`defaults { "InitialLifeSpan" = "5.0"; "bCanBeDamaged" = "False"; }`
+  - 名前は UE のプロパティの名前(`InitialLifeSpan`・`DefaultPawnClass`。親の BP の変数なら BP に出ている名前)。値は UE の文字の形で、詳細パネルの値を右クリックでコピーした形。クラスとアセットは「参照をコピー」の形
+  - 置いた実物はその値で始まる。実物ごとに変えた値は残る。GameMode の `DefaultPawnClass` のように、BeginPlay より前に読まれる値もここに書く
+  - 名前が無い・値が読めない行は、LogMolt に `defaults: ...` が出てその行だけ飛ぶ。コンポーネントを指すプロパティと、コンポーネントの中の値(CharacterMovement の MaxWalkSpeed など)は書けないので、`begin_play` で入れる
+  - クラスとアセットの値は、Molt がクラスを作るとき(起動時と、形が変わる差し替えのたび)に読み込まれる。`defaults` を変えるのは、形が変わる差し替えになる
 - fns は `名前(引数: 型, ...) -> 戻り値の型;`。戻り値は値 1 つか、2〜4 個の組(`-> (bool, Vec3)`)。組は、UE から見ると出力のピンが同じ順に並んだ関数になる(BP の関数の出力と同じ形。名前は Out1・Out2…で、インターフェースの実装・親の関数の上書きならその関数の出力の名前)。参照で返す引数と `options_enum!` の型の引数は書けない。引数は合わせて 32 マスまで(`Vec3`・`Rot` は 3、`Color` は 4、ほかは 1)
 
 fns に下の名前と形で書いた関数は、UE のイベントから呼ばれる。ほかは、UE(BP のノード・タイマー・デリゲート)から呼べる関数になる。BP の右クリックのメニューに出て、保存するとすぐ増える・消える。UE の親のクラスの関数と同じ名前の fns は、親の関数の項目から呼ぶ
@@ -515,6 +520,7 @@ fns に下の名前と形で書いた関数は、UE のイベントから呼ば�
 - 名前か形が表と違うと、ただの関数になり、イベントでは呼ばれない(エラーは出ない)
 - `begin_play` などは、親の BP のイベント(ReceiveBeginPlay など)を上書きして受ける。表に無い BP のイベントも、UE の名前をスネークケースにした fns で受けられる(`receive_actor_begin_overlap(other: Option<Actor>)`)。自作の C++ のクラスに `BlueprintImplementableEvent` を足せば、それも受けられる
 - `tick` を書いたクラスだけ Tick が回る
+- 親の UE のクラスの関数と同じ名前の fns は、引数を同じ並びで書く。型は Rust で受けられる型でよい(byte は `i32`、Name・Text は `String`、クラスは `Option<Object>`)。Rust に運べない型の引数は書かずに飛ばす
 - 親の UE のクラスの関数と同じ名前(UE の綴りにして同じ)で形が違う fns は、UE から呼べる関数にならず、LogMolt に `has the same name as the UE function ... Rename it` が出る
 
 ### 継承
@@ -575,6 +581,7 @@ bp_fn!(self, "/Game/Enemies/BP_EnemyBase", "Flash", ());                        
   - 相手が消えた・関数が無い・引数の数が合わないときは、呼ばずに `None` か `false`。理由は LogMolt に出る
   - 確かめるのは引数と戻り値の数だけ。型が違っても数が合えば呼ばれ、値が化ける。型は BP の関数に合わせる
   - 文字列は `String` で渡す
+  - 戻り値や出力が Rust に運べない型の関数も呼べる。その値は捨てられる(`->` に書かない)。`ue.rs` に出ていない C++ の関数(`UserWidget` の PlayAnimation など)を、クラスのパスと名前で呼ぶのに使える
 
 ### UE の関数を呼ぶ
 
@@ -593,6 +600,8 @@ ue_prop!(player, "/Script/Engine.PlayerController", "bShowMouseCursor", bool).se
 - BP で中身を差し替えられる C++ の関数(BlueprintNativeEvent)は、呼んだ物の BP・Rust の差し替えが動く(UE が C++ から呼ぶときと同じ)
 - インターフェース・デリゲートを引数に取る関数などは出ない。理由は `Molt/molt/ue_skipped.txt`
 - ソフト参照(TSoftObjectPtr・TSoftClassPtr)の引数・戻り値・変数は、指す先のパスの文字で行き来する。読み込むのは `load`(その場で)か `load_async(パス).await`(裏で)
+- `ue.rs` の構造体の `Default::default()` は、UE でその構造体を作りたての値(`Transform` は拡縮 1、`HitResult` の `time` は 1)。`Vec3`・`Rot`・`Color` は 0
+- 乱数のストリーム(`RandomStream`)を受ける関数は、進んだストリームも返す(`let (value, stream) = KismetMathLibrary::random_float_from_stream(&stream);`)。返った物を次に渡す。渡さなければ同じ数が出続ける
 - 呼べるかどうかは、UE のリフレクションに乗っているかで決まる(テンプレートかどうかではない)。乗るのは UFUNCTION と BP で作った関数で、TArray・TSet・TMap の引数も [イベントとデータの流れ](#イベントとデータの流れ) の型の対応の表の型で渡る。BP の関数(`bp_fn!`)も同じ
 - UFUNCTION でない C++ の関数は呼べない。UFUNCTION(BlueprintCallable)を付けるか、[専用の口](#c-の関数を直に呼ぶ) で包む。専用の口は配列・マップを運べない
 - TMap のキーが構造体(`FVector`・`FGameplayTag` など)の関数は出ない。BP の Map で構造体をキーにした関数も、`bp_fn!` で呼べない
@@ -733,7 +742,7 @@ if target.implements("/Game/BPI_Usable") {
 ```
 
 - クラスの行の次に `implements { "パス"; }` を書くと、そのインターフェースを実装したクラスになる。パスは BP のインターフェース(`/Game/BPI_Usable`)か、C++ の物(`/Script/モジュール.名前`)で、いくつでも並べられる。BP の Does Implement Interface が true になり、Message のノードとインターフェース型のピンからの呼び出しが届く
-- インターフェースの関数と同じ名前の fns が、その実装になる(Interact は `interact`、CanUse は `can_use`)。引数は入力と同じ並び・同じ型で書き、出力は戻り値に書く(出力が 2〜4 個なら、同じ順の組 `-> (i32, bool)`)
+- インターフェースの関数と同じ名前の fns が、その実装になる(Interact は `interact`、CanUse は `can_use`)。引数は入力と同じ並びで書き、出力は戻り値に書く。型は Rust で受けられる型でよい(BP の byte は `i32`、Name・Text は `String`、クラスは `Option<Object>`)。Rust に運べない型の入力は書かずに飛ばす(出力が 2〜4 個なら、同じ順の組 `-> (i32, bool)`)
 - 書かなかった関数は、呼ばれても何もせず、出力は 0 の値になる(BP で実装しなかったときと同じ)
 - 出力が 5 つ以上の関数と、参照渡しの入力がある関数は、fns では実装にならない。引数の型や数が違う fns も同じ。LogMolt に `cannot implement ...` か `different parameters` が出て、その関数は書かなかった扱いになる
 - fns の名前は UE の綴りに直して比べる(`can_use` → CanUse)。同じ綴りが無ければ、空白・`_`・大文字小文字だけが違う BP の関数を実装する(BP で「Can Use」と付けた関数も `can_use`)。ほかの記号が入った名前の関数は実装できない
@@ -1262,7 +1271,10 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | Timeline | トラックのキーが `const`、今の時間が props になり、`名前_play(forward, restart)`・`名前_stop()`・`名前_set_new_time(time)`・`名前_update(time)`・`名前_finished()` の関数ができる。イベントのトラックがあれば `名前_events(old, new, forward)` と、トラックごとの関数も。トラックの値を Finished やイベントのトラックの先で読んでいれば、その値も props になる(BP と同じく、最後の Update の値)。進め方は `play_timeline` |
 | 送る変数と RPC | Replicated・RepNotify の変数は props の `=> replicated(条件, notify = 関数)`、Run on Server などのイベントは fns の `server`・`client`・`multicast`(Reliable でなければ `unreliable`)。Replicates を入れた Actor・コンポーネントは、クラスの行に `replicated` |
 | 状態を持つマクロ | DoOnce・FlipFlop・Gate は、マクロ 1 つにつき bool の props が 1 つ足される(`do_once_1`・`flip_flop_1`・`gate_1`)。MultiGate は 2 つ(`multi_gate_1_data`・`multi_gate_1_started`) |
-| 構造体の変数の初期値 | 0・false・空の文字と違う項目だけを書く(`IntPoint { x: 3, ..Default::default() }`)。式にできない項目(enum・物・配列など)が既定と違うときは、行末のコメントに BP の値が残る |
+| 親から受け継いだ値 | この BP がクラスのデフォルトで変えている親のプロパティ(親の BP の変数と、詳細パネルで変えられる C++ のプロパティ)は、`defaults { ... }` に UE の文字の形で並ぶ |
+| インターフェースの BP | クラスにならず、使い方(`implements` の行と `bp_fn!` での呼び方)のコメントだけのファイルになる。インターフェースは BP のまま残す |
+| 構造体の変数の初期値 | UE の既定値と違う項目だけを書く(`IntPoint { x: 3, ..Default::default() }`)。アセット・クラスを指す項目がある値(データテーブルの行のハンドルなど)は、`defaults { ... }` に UE の文字の形で書かれる。式にできない項目(enum・物・配列など)が既定と違うときは、行末のコメントに BP の値が残る |
+| マップ・集合の変数の初期値 | BP で入れてある項目を `HashMap::from([...])`・`vec![...]` で書く(項目の型は配列と同じ範囲) |
 | 配列の変数の初期値 | BP で入れてある項目を `vec![...]` で書く(数・bool・文字・ソフト参照・`ue.rs` に出ている構造体の配列)。ほかの型の配列は空で始まり、BP の値をコメントで残す |
 | ファイルの頭 | 親・インターフェース・コンポーネント・入力のノード・Timeline の一覧、書けた関数の数(`written by machine: 7 of 7 functions`)、`cargo check` の結果 |
 
@@ -1284,6 +1296,11 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | 配列の Length・Get・Contains・Find・Identical・Random Array Item・Add・Add Unique・Insert・Set Array Elem・Append・Remove Item・Remove Index・Clear | `Vec` の操作。中身を変える物は、配列が変数のときだけ |
 | 集合の Add・Add Items・Remove・Contains・Length・To Array・Clear | `Vec` の操作(集合は `Vec` で持つ)。中身を変える物は、集合が変数のときだけ |
 | マップの Add・Remove・Find・Contains・Keys・Values・Length・Clear | `HashMap` の操作。中身を変える物は、マップが変数のときだけ |
+| `++`・`--`(Increment Int など)、Set (by ref)、マクロの中の Assign | 変数への 1 行(`self.n().set(i32::wrapping_add(self.n().get(), 1));`)。マクロの中のローカル変数は、イベントグラフなら props(`macro_local_1`)、関数のグラフなら関数の頭の `let mut`(BP の持ち方と同じ) |
+| To Text(整数・実数・文字・名前) | `KismetTextLibrary::conv_int_to_text`・`conv_double_to_text`(桁と区切りは BP のノードの既定)・`String::from` |
+| ベクトル × 数、数をベクトルのピンへつないだ変換 | `(v * n)`・`Vec3::new(n, n, n)` |
+| 乱数のストリームを読む Pure のノード | `{ let pure_out = ...; self.seed().set(pure_out.1); pure_out.0 }`。進んだストリームを変数へ書き戻してから値を返す |
+| `ue.rs` に出ていない C++ の関数(運べない出力・戻り値をどこにもつないでいない物) | クラスのパスと名前で `bp_fn!` |
 | この BP の関数・カスタムイベント | `self.name(...)`。RPC のイベントは `rpc!(self.name(...))` |
 | ほかの BP の関数 | `bp_fn!` |
 | 親の関数の呼び出し(Parent: 関数名) | `parent_fn!(self, "親のパス", "名前", (引数))`。親が C++ のクラスで中身の無いイベント(BeginPlay など)なら、何も書かれない(呼んでも何も起きないため) |
@@ -1307,7 +1324,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | Create Widget・Construct Object from Class | `create_widget_of`・`new_object_of`。Expose on Spawn の変数は、作った次の行で入れる |
 | Set Timer by Event(相手がこの BP の入力なしのイベント) | `self.set_timer("関数", 秒, 繰り返すか)`。ハンドルを使っていれば `self.set_timer_handle(...)` で、ハンドルを取るノード(Clear and Invalidate Timer by Handle・Is Timer Active by Handle など)は `KismetSystemLibrary` の関数になる |
 | 参照渡しの入力がある関数(入力のピンが変数を読んでいる物) | 返ってきた値を、その変数へ書き戻す行が続く(BP は変数そのものを書き換える) |
-| Delay・Latent の関数 | `delay(...).await`・`latent(|info| ...).await`。そこから後ろは `spawn_task(self, async move { ... })` に包まれる |
+| Delay・Latent の関数 | `delay(...).await`・`latent(|info| ...).await`。そこから後ろは `spawn_task(self, async move { ... })` に包まれる。if・for の中の待ちは、その if・for の文ごと包まれる。それより前の手順は、呼ばれたその場で動く |
 | Timeline(float・ベクトル・色・イベントのトラック、Play・Play from Start・Reverse・Reverse from End・Stop・Set New Time、ループ、自動で始まる物、長さが最後の鍵の物) | 上の表の関数。自動で始まる物は `begin_play` の頭で始める |
 | 実行線を前の手順へ戻して作った輪 | 戻ってくる先から後ろを `'wire_1: loop { ... }` で囲み、戻る線が `continue 'wire_1;`、道の終わりが `break 'wire_1;` になる |
 | 畳んだグラフ・ほかのマクロ | 中身をその場に展開する |
@@ -1322,6 +1339,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 - 変数でない配列(関数の戻り値など)の項目を渡した Set Members in Struct(BP は項目そのものを書き換える)、変換している BP 自身のデフォルトを読む Get Class Defaults(Rust にした後は props の初期値を書く)
 - 行の構造体に Rust の型が無い Get Data Table Row(表をつないで渡し、出力をどこにもつないでいない形など)
 - 非同期のノードの出口の続きが、そのノードより前の手順の出力を読む形(続きは別の関数になる。変数に入れておけば読める)
+- ほかのイベントの出力を読む形(入力のノードの値を、別のイベントの手順から読むなど)、参照渡しの関数の入力へ書き込む形(Rust の fn は呼んだ側の変数を書き換えられない)、AI Move To の Movement Result を読む形(型が運べない)
 - 入力のノード(キー・入力アクション)。入口として書かれず、ファイルの頭に `// input:` で並ぶ。tick の中で `key_pressed` を聞くか、入力は UE の側に残してそこから fns を呼ぶ
 - `ue.rs` に出ていない関数(理由は `molt/ue_skipped.txt`)
 
@@ -1335,9 +1353,12 @@ BP と形が変わる所
 | Format Text | 数は Rust の書き方で出る。BP は 1000 を「1,000」と区切る |
 | Set Timer by Event | 同じイベントに 2 回掛けると、BP はハンドルを入れる先が別なら 2 つとも動く。Rust は後の 1 つだけが残る(タイマーは関数ごとに 1 つ) |
 | 出力が 5 つ以上か、出力の型が `ue.rs` に無い関数 | 戻り値なしで書かれ、BP の出力がコメントで残る。親の関数の上書き・インターフェースの関数なら、fns の名前の後ろに `_impl` が付き、その名前での呼び出しは届かない(Rust の fns の組は 4 個まで) |
-| クラスやアセットを指す変数の初期値 | props の行には書けないので、`begin_play` の頭で入れる行になる。入れるのは、その時点で空のときだけ。置いた実物でわざと空にした値は、初期値に戻る |
+| クラスやアセットを指す変数の初期値 | props の行には書けないので、`defaults { ... }` に UE の文字の形で書かれる(props の行は None のまま) |
 | Create Widget | Owning Player のピンは使わず、自分を渡す |
 | 集合(Set) | `Vec` で持つ。並びは足した順 |
+| マップ(Map) | `HashMap` で持つ。並びは入れた順にならない(Keys・Values・ForEach の順が BP と違う) |
+| Rust に運べない型の入力を持つイベント・関数 | その入力を省いた fn になり、メモが残る。中身でその入力を読んでいる関数は書かれない |
+| 親が Rust の親にできないクラス(エディタ専用のクラスなど)の BP | ファイルの頭に、BP のまま残す旨が出る |
 | 名前 | 変数と関数の名前が重なると関数の側に `_fn`、変数どうしが重なると後の物に `_2`、Rust の予約語(`box`・`type` など)は後ろに `_` |
 | Rust に型が無い物(BP で作ったクラスなど) | 型がある一番近い親で受け、行の後ろに BP の型が残る |
 | 文字で渡したアセット | `load("パス")` と `add_component_with` の値にあるアセットは、ほかから参照されていなければパッケージに入らない。プロジェクト設定の Additional Asset Directories to Cook に入れる |
@@ -1367,9 +1388,10 @@ BP を消さずに進めるときは、Rust のクラスを作って BP の親�
 
 - PIE 中に `molt.BpCompare /Game/Folder/BP_Name RustTypeName`。BP と Rust のクラスを 1 つずつ置き、同じイベントを同じ順に呼び、BP の変数と同じ名前の props を比べる。結果はログの 1 行と `Saved/Molt/BpCompare.json`
 - 呼ぶのは、BP に書いたイベントと関数のうち、入力の無い物を名前の順に全部。後ろに名前を並べると、その順にそれだけを呼ぶ。入力のある物は `TakeHit(5)`・`MoveTo((X=1,Y=2,Z=0),true)` のように値を付けて書く(空白は入れない。値は詳細パネルのコピーと同じ書き方)。同じ値が BP と Rust の両方に渡る。戻り値と出力も比べ、違えば `(returned)` という名前で出る。数を書くと、呼んだ後に待つ秒数(既定は 1。Delay やタイマーの続きを待つ)
-- 結果は待ってから書かれる。打った時点で `result` が `running` になり、終わりで `same`・`same_but_incomplete`・`different`・`destroyed` に変わる。`seq` は打つたびに進む(エディタを開いている間の通し番号)
+- 結果は待ってから書かれる。打った時点で `result` が `running` になり、終わりで `same`・`same_but_incomplete`・`different`・`destroyed` に変わる。比べずに断ったとき(ゲームが動いていない・見つからない・Actor でない・置けない)は、すぐ `refused` と理由(`why`)が書かれる。`seq` は打つたびに進む(エディタを開いている間の通し番号)
 - 呼ぶたびに比べるので、最初に違いが出たイベントと変数が `first_difference` に入る。ログは `same`・`same as far as compared, but not everything was compared`(呼べなかったイベントか Rust に無い変数がある)・`different ... first after <イベント>: <変数>` のどれか
 - 名前は、大文字小文字・空白・`_` を無視して合わせる(`Split Door` と `split_door`)。Rust のクラスが BP を親にしている(`blueprint_parent!`)ときは、親の BP の変数も比べる。物を指す変数は、同じ種類の物を指しているかだけを見る。小数は型の幅の差を許す
+- マップと集合は、並びを無視して比べる。名前を並べないとき、BP が中身を書いていないインターフェースの関数(Rust に無い物)は数えない
 - 比べられるのは Actor だけ。2 つは離して置くので、場所に頼る処理はその分だけ違って出る。遊び手の入力・ほかの物から呼ばれて進む処理は、この道具では動かない。物を引数に取る関数は呼べない(値を文字で書けない)
 
 ### 設定
