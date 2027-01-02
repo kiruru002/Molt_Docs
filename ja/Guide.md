@@ -1314,7 +1314,7 @@ sample::with_classes!(Spinner, #[cfg(debug_assertions)] SpinnerChecks);
 | 非同期のノード(AI Move To・Play Montage・Async Save Game to Slot など、出口が後から鳴る物) | 元の関数を名前で呼んで仲立ちの物を作り(`bp_fn!`)、出口ごとの続きをこのクラスの関数にして `bind` し、最後に `Activate` を呼ぶ。足した関数は `fns` に並び、引数はその出口が渡す値 |
 | Async Load Asset・Async Load Class Asset・Async Load Assets | `spawn_task` の中で `load_async` を待ち、読み終わったら Completed の続き(`load_asset_completed(loaded)` という関数になる)を呼ぶ。ノードのすぐ後ろの続きは、待たずに進む。Async Load Assets は並びを 1 つずつ順に読む(BP はまとめて読み始める。結果の並びは同じで、読めなかった物は空の物で残る) |
 | ソフト参照の変数・ピン | `String`(指す先のパス)。ソフト参照を受ける UE の関数(Load Asset Blocking など)へ、そのまま渡る |
-| 無効にしたノード | 実行線を素通しにする(BP のコンパイルと同じ)。無効のイベント(新しい BP に UE が置く半透明の BeginPlay・Tick)は関数にしない |
+| 無効にしたノード | 実行線を素通しにする(BP のコンパイルと同じ)。中身が空のカスタムイベントは、空の関数になる(ほかから呼ばれる名前なので)。無効のイベント(新しい BP に UE が置く半透明の BeginPlay・Tick)は関数にしない |
 | イベントディスパッチャーの Call・Bind・Unbind・Unbind All | `self.name(...)`・`obj.bind("名前", self, "rust_fn")`・`obj.unbind(...)`・`obj.unbind_all("名前")` |
 | ほかの BP のイベントディスパッチャーの Call | `call_event!(obj, "クラスのパス", "名前", (引数))` |
 | インターフェースの関数の呼び出し(Message のノード)・Does Implement Interface | `bp_fn!(obj, "インターフェースのパス", "名前", (引数))`・`obj.implements("パス")` |
